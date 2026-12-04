@@ -28,6 +28,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
+	"strings"
 	"syscall"
 	"time"
 
@@ -149,7 +150,14 @@ func process(args []string) (code int) {
 	}()
 	r, err := export.Write(fs.Arg(0), *out, *name, export.Options{Radar: *radar, Progress: os.Stdout})
 	if err != nil {
-		fmt.Printf("error: the demo could not be read: %v\n", err)
+		// The parser's errors can carry a stack trace after the message
+		// (job 3, 2026-12-04), which left the message anywhere but last. The
+		// whole error goes to the log; the uploader gets its first line.
+		msg, rest, _ := strings.Cut(err.Error(), "\n")
+		if rest != "" {
+			fmt.Println(err)
+		}
+		fmt.Printf("error: the demo could not be read: %s\n", strings.TrimSpace(msg))
 		return worker.ExitUnreadable
 	}
 	fmt.Println(r)

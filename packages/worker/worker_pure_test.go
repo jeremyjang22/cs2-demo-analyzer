@@ -152,6 +152,11 @@ func TestMain(m *testing.M) {
 		fmt.Println("  round  1")
 		fmt.Println("error: the demo could not be read: bad packet")
 		os.Exit(ExitUnreadable)
+	case "unreadable-trace":
+		fmt.Println("error: the demo could not be read: insufficient buffer")
+		fmt.Println("stacktrace:")
+		fmt.Println("goroutine 19 [running]:")
+		os.Exit(ExitUnreadable)
 	case "flaky":
 		fmt.Println("error: no space left on device")
 		os.Exit(1)
@@ -184,6 +189,10 @@ func TestSubprocess(t *testing.T) {
 	}
 	if err, _ := run("unreadable", time.Minute); !IsPermanent(err) || err.Error() != "the demo could not be read: bad packet" {
 		t.Errorf("unreadable: want permanent, got %v", err)
+	}
+	// Exit 3 with the message buried under a stack trace: still permanent.
+	if err, _ := run("unreadable-trace", time.Minute); !IsPermanent(err) {
+		t.Errorf("unreadable with a trace after it: want permanent, got %v", err)
 	}
 	if err, _ := run("flaky", time.Minute); err == nil || IsPermanent(err) || err.Error() != "no space left on device" {
 		t.Errorf("flaky: want retryable, got %v", err)

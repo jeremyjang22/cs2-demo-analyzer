@@ -42,12 +42,19 @@ func Subprocess(exe string, args ...string) ProcessFunc {
 			}
 			// `process` ends a failure with "error: <why>"; anything else is
 			// the child dying, whose last line is the middle of a stack trace.
-			if msg, ok := strings.CutPrefix(last.String(), "error: "); ok {
-				var exit *exec.ExitError
-				if errors.As(err, &exit) && exit.ExitCode() == ExitUnreadable {
-					return Permanent("%s", msg)
-				}
+			// The exit code decides permanence on its own: an unreadable demo
+			// whose message went astray is still unreadable, and retrying it
+			// only fails twice more (job 3, 2026-12-04).
+			var exit *exec.ExitError
+			unreadable := errors.As(err, &exit) && exit.ExitCode() == ExitUnreadable
+			msg, ok := strings.CutPrefix(last.String(), "error: ")
+			switch {
+			case ok && unreadable:
+				return Permanent("%s", msg)
+			case ok:
 				return fmt.Errorf("%s", msg)
+			case unreadable:
+				return Permanent("the demo could not be read; the job log has the parser's output")
 			}
 			return fmt.Errorf("the parser stopped unexpectedly (%v); the job log has its output", err)
 		}
