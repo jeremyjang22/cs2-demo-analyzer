@@ -72,6 +72,27 @@ jobs:
       # a real build does — so a missing radar asset fails here, not at deploy.
       - run: npm run build
 
+  admin:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/admin
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: packages/admin/package-lock.json
+
+      - run: npm ci
+
+      - run: npm test
+
+      # Typechecks the dashboard and its Worker, then bundles.
+      - run: npm run build
+
   # The Docker build is the artifact the API deploy ships. Building it on a PR
   # costs a minute and turns "the image does not build" from a deploy-time
   # failure into a review-time one.

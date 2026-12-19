@@ -19,6 +19,9 @@ on:
       - "packages/store/**"
       - "packages/catalog/**"
       - "packages/worker/**"
+      - "packages/iam/**"
+      # The image carries a copy, for regenerating the demo index.
+      - "packages/web/src/pros.json"
       - "packages/go.mod"
       - "packages/go.sum"
       - "packages/Dockerfile"

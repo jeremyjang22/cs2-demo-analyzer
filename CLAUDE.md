@@ -51,15 +51,17 @@ notebook.
 | `packages/demo-export/` | Go. A demo to the web app in one step from a terminal: the build, `info.json`, optionally published. |
 | `packages/worker/`, `packages/demo-worker/` | Go. Processes uploads: claims jobs from the queue, builds each in a child process, publishes it. On the owner's PC at login. See `docs/demo-worker.md`. |
 | `packages/catalog/` | Go. The list of demos the site shows: a `demos` row each in Postgres, and `data/index.json` generated from the rows. Ports `index-demos`' measured fields; `testdata/` pins the two languages together. |
-| `packages/demo-catalog/` | Go. Command-line wrapper around catalog: list, put, set, unlist, publish, and who may upload. |
+| `packages/demo-catalog/` | Go. Command-line wrapper around catalog: list, put, set, unlist, publish, and roles (`grant`, `revoke`, `members`). |
+| `packages/iam/` | Go. Who may do what: permissions (constants), roles (rows, four built in), grants - admin roles to email accounts, site roles to Steam accounts, never crossed. The API checks it on every request; `demo-catalog grant` makes the first owner. See `docs/admin.md`. |
 | `packages/store/` | Go. The R2 bucket through its S3 API. `envfile` beside it reads `packages/api/.env` for commands. |
 | `packages/round-collector/` | Go. Command-line wrapper around the collector that writes the CSV folder alone. |
 | `packages/analytics/` | Go. Match statistics from one demo or many: weapon kills, opening kills, clutches, X-vs-Y conversion. |
 | `packages/demo-analytics/` | Go. Command-line wrapper around analytics. |
 | `packages/clip-list/` | Go. Picks moments worth recording (openings, multikills, clutches) and writes them as clip lists for the recording laptop. See `docs/clip-capture.md`. |
 | `packages/clip-overlay/` | Go. Draws the player's keys and mouse buttons over recorded clips (ASS script, burnt in with FFmpeg). |
-| `packages/api/` | Go. Small HTTP server: Steam login, and uploads into the processing queue (`internal/uploads`). Talks to Postgres and R2. |
+| `packages/api/` | Go. Small HTTP server: Steam login, uploads into the processing queue (`internal/uploads`), the admin dashboard's endpoints (`internal/admin`, behind a Cloudflare Access check in `internal/cfaccess`), and the site's own telemetry (`internal/telemetry`). Talks to Postgres and R2. |
 | `packages/web/` | TypeScript + React. The viewer and the home page. |
+| `packages/admin/` | TypeScript + React. The admin dashboard: a separate app and Worker at its own address, behind Cloudflare Access, with its own (email) accounts. See `docs/admin.md`. |
 | `playground/python/…/demo_output_processor/` | Python. Notebook helpers over the CSVs (`demo_data.py`), and the original `movement.json` exporter — kept as the reference the Go builder is checked against, and for `--merge`. |
 | `scripts/` | `dev.sh` — runs the whole site locally. `clips/record-clips.ps1` records clips on the Windows laptop. |
 | `docs/` | Output format and deployment, both worth reading before changing either. `demo-file.md` is what a `.dem` holds, measured: read it before deciding something is or is not in the demo. |
@@ -74,6 +76,7 @@ runs from there. This trips people up constantly.
 # --- the whole site on localhost (api on :8080, web on :5173)
 ./scripts/dev.sh                 # needs Git Bash on Windows, not PowerShell
 ./scripts/dev.sh --web-only      # frontend only, no database needed
+./scripts/dev.sh --admin         # ...and the admin dashboard on :5180 (docs/admin.md)
 
 # --- Go
 cd packages
@@ -105,7 +108,9 @@ go run ./demo-catalog put nukepug                # publish web/public/data/nukep
 go run ./demo-catalog set nukepug -visibility public -sample true
 go run ./demo-catalog unlist nukepug             # off the site; files stay in R2
 go run ./demo-catalog publish -dry-run           # regenerate the index, say what changes
-go run ./demo-catalog uploaders add <steamid> -note "who"   # let someone upload; at once
+go run ./demo-catalog grant <steamid> uploader -note "who" # let someone upload; at once
+go run ./demo-catalog grant you@example.com owner  # the FIRST dashboard owner; then the Access tab
+go run ./demo-catalog members                   # admin accounts, then Steam accounts
 CATALOG_DATA=web/public/data go test ./catalog   # Go index == index-demos' on your demos
 TEST_DATABASE_URL=<throwaway, migrated> go test ./catalog   # the SQL
 
@@ -249,6 +254,34 @@ credited them: m0NESY's 31-kill pug read 32 from a post-round bomb death. This
 CHANGED THE MEANING of `payload.stats`; a payload exported earlier still holds
 the old count until it is re-exported.
 
+**The admin dashboard is a separate site with separate accounts.**
+`packages/admin` is its own app and Worker, behind Cloudflare Access; an admin
+is an email address, never a Steam account, and being signed in to the site
+grants nothing there. The API verifies the Access token on every admin
+request itself (`internal/cfaccess`) - its Northflank hostname is public, so
+"it came through Access" is never assumed. Locally, `ADMIN_DEV_EMAIL` stands
+in for Access, and the API refuses to start with it anywhere but localhost.
+Don't add CORS to `/admin/*`, read the `sid` cookie there, or forward site
+routes through the admin Worker: each undoes the separation.
+
+**Who may do what is roles, checked on every request.** `packages/iam`:
+permissions are code constants, roles are rows, and the four built-in roles
+are rewritten from the code at each API start (so edit them in
+`iam/permissions.go`, never in the table). Every role and permission is for
+one kind of account - admin (email) or site (Steam) - and foreign keys hold
+grants to that. Nobody can grant more than they hold, and the last owner
+cannot be removed. The upload allowlist is the `uploader` site role; the old
+`uploaders` table is unread and is dropped in the migration after
+`*_iam_telemetry`. A new admin endpoint goes through `guard` with the one
+permission it needs, and writes its `iam.Audit` entry in the same
+transaction as the change. `docs/admin.md`.
+
+**Telemetry is ours, in Postgres, and thin on purpose.** Page views and script
+errors come from the page (`web/src/telemetry.ts`) because the Worker never sees
+a query-string route change; API request counts are kept in memory and
+written once a minute. No IP, no user agent, no full referring URL - keep it
+that way. Events are pruned at 180 days and metrics at 90, on a 500 MB plan.
+
 **The database is the catalogue; `index.json` is generated.** Since November
 2026 every demo the site shows is a `demos` row, and Go regenerates
 `data/index.json` in R2 from the rows after each change (`packages/catalog`,
@@ -335,5 +368,5 @@ statistic, compare it to a number you already know.
 Processing uploads without the owner's PC: phase E in `docs/uploads.md`, the
 same `demo-worker` as a Northflank service, sized from its measured memory on
 the 670 MB reference demo. Until then an upload waits at "queued" while the PC
-is off, and its row says processing is offline. Also missing: changing an
-upload's visibility or kind from the site - for now `demo-catalog set`.
+is off, and its row says processing is offline (the dashboard's Runner tab
+shows it too).

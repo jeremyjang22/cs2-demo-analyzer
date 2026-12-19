@@ -10,9 +10,12 @@
 //	demo-catalog unlist nukepug               # off the site; files stay in the bucket
 //	demo-catalog publish [-dry-run]           # regenerate the index from the database
 //	demo-catalog import [-apply]              # once: register what the old index listed
-//	demo-catalog uploaders                    # who may upload through the site
-//	demo-catalog uploaders add <steamid> -note "who"
-//	demo-catalog uploaders remove <steamid>
+//	demo-catalog members                      # who holds which role (packages/iam)
+//	demo-catalog roles                        # what each role may do
+//	demo-catalog grant you@example.com owner  # an admin account: the dashboard
+//	demo-catalog grant <steamid> uploader -note "who"   # a Steam account: the site
+//	demo-catalog revoke <email|steamid> <role>
+//	demo-catalog uploaders add <steamid>      # the same as grant <steamid> uploader
 //
 // Run from packages/. Settings come from the environment, falling back to
 // packages/api/.env: DATABASE_URL, and R2_ACCOUNT_ID, R2_ACCESS_KEY_ID,
@@ -42,6 +45,7 @@ import (
 
 	"github.com/jeremyjang22/cs2-demo-analyzer/packages/catalog"
 	"github.com/jeremyjang22/cs2-demo-analyzer/packages/envfile"
+	"github.com/jeremyjang22/cs2-demo-analyzer/packages/iam"
 )
 
 const usage = `usage: demo-catalog <command> [flags]
@@ -52,9 +56,16 @@ const usage = `usage: demo-catalog <command> [flags]
   unlist <name>...          take demos off the site (their files stay in the bucket)
   publish [-dry-run]        regenerate data/index.json from the database
   import [-apply]           once: register every demo the published index lists
-  uploaders                 who may upload through the site
-  uploaders add <steamid> [-note "who"]    let someone upload (at once, no restart)
-  uploaders remove <steamid>               stop them; their demos stay
+  members                   who holds which role
+  roles                     what each role may do
+  grant <account> <role> [-note "who"]    give an account a role (at once, no restart)
+  revoke <account> <role>                 take it away; a Steam account's demos stay
+  uploaders [add|remove <steamid>]        the uploader role, by its old name
+
+  An account is an email for the admin dashboard's roles (owner, admin,
+  observer) or a steamid for the site's (uploader); the two never mix.
+  The first owner is granted here: grant you@example.com owner. After that,
+  roles are managed on the dashboard's Access tab.
 
 every command takes -env (default api/.env) and -pros (default web/src/pros.json)
 `
@@ -78,7 +89,7 @@ func run(args []string) error {
 	dataDir := fs.String("data", filepath.Join("web", "public", "data"), "where put finds a demo given by name")
 	dryRun := fs.Bool("dry-run", false, "publish: say what would change, change nothing")
 	apply := fs.Bool("apply", false, "import: write the rows (without it, only compares)")
-	note := fs.String("note", "", "uploaders add: who this is, for whoever reads the list later")
+	note := fs.String("note", "", "grant: who this is, for whoever reads the list later")
 	decl := declFlags(fs)
 	if err := fs.Parse(interleave(args)); err != nil {
 		return err
@@ -88,8 +99,9 @@ func run(args []string) error {
 		return err
 	}
 	ctx := context.Background()
-	if cmd == "uploaders" {
-		return uploaders(ctx, fs.Args(), *note)
+	switch cmd {
+	case "members", "roles", "grant", "revoke", "uploaders":
+		return access(ctx, cmd, fs.Args(), *note)
 	}
 	p, err := catalog.FromEnv(ctx, *prosPath)
 	if err != nil {
@@ -372,12 +384,12 @@ func (d *declaration) info(fs *flag.FlagSet) catalog.Info {
 	return info
 }
 
-// interleave moves flags ahead of positional arguments, so
-// `set nukepug -kind pug` reads the way people type it. The flag package
-// stops at the first positional argument otherwise.
-// uploaders lists or changes who may upload. Only the database: it works
-// without the bucket's keys.
-func uploaders(ctx context.Context, args []string, note string) error {
+// access lists or changes who holds which role. Only the database: it works
+// without the bucket's keys. The command line acts as iam.CommandLine - it
+// holds the database URL, so it could do anything anyway - and is how the
+// first owner is made, since nobody on the site can grant anything before one
+// exists.
+func access(ctx context.Context, cmd string, args []string, note string) error {
 	url := os.Getenv("DATABASE_URL")
 	if url == "" {
 		return errors.New("DATABASE_URL is not set (packages/api/.env, see docs/uploads.md)")
@@ -387,46 +399,110 @@ func uploaders(ctx context.Context, args []string, note string) error {
 		return fmt.Errorf("database: %w", err)
 	}
 	defer db.Close()
+	// The roles may not exist yet if the API has not started since the
+	// migration that made them; they are the code's, so write them now.
+	if err := iam.Sync(ctx, db); err != nil {
+		return err
+	}
 
+	// The old spelling: uploaders [add|remove <steamid>].
+	if cmd == "uploaders" {
+		switch {
+		case len(args) == 0:
+			cmd = "members"
+		case len(args) == 2 && (args[0] == "add" || args[0] == "remove"):
+			cmd, args = map[string]string{"add": "grant", "remove": "revoke"}[args[0]], []string{args[1], "uploader"}
+		default:
+			return errors.New("usage: demo-catalog uploaders [add <steamid> [-note \"who\"] | remove <steamid>]")
+		}
+	}
+
+	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	// An account is an admin account (an email) or a Steam account; the two
+	// never hold each other's roles, and iam says so if asked to mix them.
+	isEmail := func(account string) bool { return strings.Contains(account, "@") }
 	switch {
-	case len(args) == 0:
-		list, err := catalog.Uploaders(ctx, db)
+	case cmd == "members" && len(args) == 0:
+		admins, err := iam.Admins(ctx, db)
 		if err != nil {
 			return err
 		}
-		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(w, "STEAMID\tADDED\tNOTE")
-		for _, u := range list {
-			fmt.Fprintf(w, "%s\t%s\t%s\n", u.SteamID, u.AddedAt.Format("2006-01-02"), u.Note)
+		members, err := iam.SiteMembers(ctx, db)
+		if err != nil {
+			return err
 		}
-		fmt.Fprintf(w, "\n%d uploader(s)\n", len(list))
+		fmt.Fprintln(w, "ADMIN ACCOUNT\tROLE\tGRANTED\tLAST SEEN\tNOTE")
+		for _, a := range admins {
+			seen := "never"
+			if a.LastSeen != nil {
+				seen = a.LastSeen.Format("2006-01-02 15:04")
+			}
+			for _, g := range a.Roles {
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", a.Email, g.Role, g.GrantedAt.Format("2006-01-02"), seen, a.Note)
+			}
+		}
+		fmt.Fprintln(w, "\nSTEAM ACCOUNT\tNAME\tROLE\tGRANTED\tNOTE")
+		for _, m := range members {
+			for _, g := range m.Roles {
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", m.SteamID, m.Name, g.Role, g.GrantedAt.Format("2006-01-02"), g.Note)
+			}
+		}
+		fmt.Fprintf(w, "\n%d admin account(s), %d Steam account(s)\n", len(admins), len(members))
 		return w.Flush()
-	case len(args) == 2 && args[0] == "add":
-		added, err := catalog.AddUploader(ctx, db, args[1], note)
+	case cmd == "roles" && len(args) == 0:
+		list, err := iam.Roles(ctx, db)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(w, "ROLE\tFOR\tMEMBERS\tPERMISSIONS")
+		for _, r := range list {
+			who := "admin accounts"
+			if r.Scope == iam.Site {
+				who = "Steam accounts"
+			}
+			fmt.Fprintf(w, "%s\t%s\t%d\t%s\n", r.Name, who, r.Members, strings.Join(r.Permissions, " "))
+		}
+		return w.Flush()
+	case cmd == "grant" && len(args) == 2:
+		grant := iam.GrantSite
+		if isEmail(args[0]) {
+			grant = iam.GrantAdmin
+		}
+		added, err := grant(ctx, db, iam.CommandLine, args[0], args[1], note)
 		if err != nil {
 			return err
 		}
 		if added {
-			fmt.Printf("%s can upload now.\n", args[1])
+			fmt.Printf("%s is now %s.\n", args[0], args[1])
 		} else {
-			fmt.Printf("%s could already upload.\n", args[1])
+			fmt.Printf("%s was already %s.\n", args[0], args[1])
+		}
+		if isEmail(args[0]) {
+			fmt.Println("They also need to get past Cloudflare Access: add the address to the dashboard's Access policy if it lists people (docs/admin.md).")
 		}
 		return nil
-	case len(args) == 2 && args[0] == "remove":
-		removed, err := catalog.RemoveUploader(ctx, db, args[1])
+	case cmd == "revoke" && len(args) == 2:
+		revoke := iam.RevokeSite
+		if isEmail(args[0]) {
+			revoke = iam.RevokeAdmin
+		}
+		removed, err := revoke(ctx, db, iam.CommandLine, args[0], args[1])
 		if err != nil {
 			return err
 		}
 		if removed {
-			fmt.Printf("%s can no longer upload. Their demos stay, and anything already queued is still processed.\n", args[1])
+			fmt.Printf("%s is no longer %s.\n", args[0], args[1])
 		} else {
-			fmt.Printf("%s was not an uploader.\n", args[1])
+			fmt.Printf("%s was not %s.\n", args[0], args[1])
 		}
 		return nil
 	}
-	return errors.New("usage: demo-catalog uploaders [add <steamid> [-note \"who\"] | remove <steamid>]")
+	return fmt.Errorf("usage: demo-catalog members | roles | grant <email|steamid> <role> [-note \"who\"] | revoke <email|steamid> <role>")
 }
 
+// interleave moves flags ahead of positional arguments, so
+// `set nukepug -kind pug` reads the way people type it. The flag package
+// stops at the first positional argument otherwise.
 func interleave(args []string) []string {
 	var flags, rest []string
 	for i := 0; i < len(args); i++ {

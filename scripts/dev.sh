@@ -2,8 +2,13 @@
 # Run the whole site on localhost: the Go API and the web app, wired together.
 #
 #   ./scripts/dev.sh              api on :8080, web on :5173
+#   ./scripts/dev.sh --admin      ...and the admin dashboard on :5180
 #   ./scripts/dev.sh --web-only   just the web app, no database needed
 #   ./scripts/dev.sh --api-only   just the API
+#
+# The dashboard is behind Cloudflare Access in production; locally the API
+# takes every admin request to come from ADMIN_DEV_EMAIL (set it in
+# packages/api/.env, and grant it a role with demo-catalog).
 #
 # The web app talks to /api on its own origin and vite proxies that to the API,
 # stripping the prefix — exactly what the Cloudflare Worker does in production.
@@ -24,20 +29,27 @@ API_PORT="${API_PORT:-8080}"
 # no longer matches, and login would fail with nothing useful said about why.
 # --strict-port below turns that drift into an error instead.
 WEB_PORT=5173
+# The same, for the dashboard: the API refuses admin requests from any
+# origin but ADMIN_ORIGIN, built from this. Not 5174, where a second vite
+# lands by itself when 5173 is taken.
+ADMIN_PORT=5180
 
 want_api=1
 want_web=1
+want_admin=0
 for arg in "$@"; do
   case "$arg" in
     --web-only) want_api=0 ;;
     --api-only) want_web=0 ;;
-    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --admin) want_admin=1 ;;
+    -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
 
 api_pid=""
 web_pid=""
+admin_pid=""
 
 # Stop a process and everything it spawned.
 #
@@ -84,6 +96,7 @@ cleanup() {
   set +e
   echo
   stop "$web_pid" "the web server"
+  stop "$admin_pid" "the admin dashboard"
   stop "$api_pid" "the api"
 }
 trap cleanup EXIT INT TERM
@@ -136,7 +149,15 @@ if (( want_api )); then
   # back there after login, so it has to be the public address, not :8080.
   export PUBLIC_URL="${PUBLIC_URL:-http://localhost:$WEB_PORT/api}"
   export WEB_ORIGIN="${WEB_ORIGIN:-http://localhost:$WEB_PORT}"
+  export ADMIN_ORIGIN="${ADMIN_ORIGIN:-http://localhost:$ADMIN_PORT}"
   export PORT="$API_PORT"
+
+  if (( want_admin )) && [[ -z "${ADMIN_DEV_EMAIL:-}" ]]; then
+    echo "--admin needs ADMIN_DEV_EMAIL in packages/api/.env: the address the dashboard" >&2
+    echo "treats you as, locally, in place of Cloudflare Access. Then give it a role:" >&2
+    echo "  cd packages && go run ./demo-catalog grant <that address> owner" >&2
+    exit 1
+  fi
 
   # Regenerated per run unless one is supplied, which means restarting the
   # script signs you out. That is the right default for a dev loop: a key
@@ -183,6 +204,22 @@ if (( want_api )); then
     exit 1
   fi
   echo "api ready: $health"
+fi
+
+# ---------------------------------------------------------- the admin dashboard
+if (( want_admin )); then
+  if (( ! want_api )); then
+    echo "--admin needs the api; drop --web-only" >&2
+    exit 1
+  fi
+  if [[ ! -d packages/admin/node_modules ]]; then
+    echo "installing admin dependencies"
+    (cd packages/admin && npm install)
+  fi
+  ( cd packages/admin && VITE_API_TARGET="http://localhost:$API_PORT" npx vite --port "$ADMIN_PORT" --strict-port ) &
+  admin_pid=$!
+  echo
+  echo "  admin  http://localhost:$ADMIN_PORT   (signed in as $ADMIN_DEV_EMAIL)"
 fi
 
 # ---------------------------------------------------------------- the web app

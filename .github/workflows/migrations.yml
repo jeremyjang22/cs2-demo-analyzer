@@ -16,6 +16,9 @@ on:
       - "packages/catalog/**"
       - "packages/api/internal/uploads/**"
       - "packages/worker/**"
+      - "packages/iam/**"
+      - "packages/api/internal/admin/**"
+      - "packages/api/internal/telemetry/**"
       - ".github/workflows/migrations.yml"
   # Branches here are usually merged straight to main, which no pull_request
   # event sees. This runs alongside deploy-api's apply; a red run here says
@@ -28,6 +31,9 @@ on:
       - "packages/catalog/**"
       - "packages/api/internal/uploads/**"
       - "packages/worker/**"
+      - "packages/iam/**"
+      - "packages/api/internal/admin/**"
+      - "packages/api/internal/telemetry/**"
       - ".github/workflows/migrations.yml"
 
 permissions:
@@ -76,10 +82,14 @@ jobs:
 
       - name: the hand-written SQL against the migrated schema
         working-directory: packages
-        # packages/catalog and the upload endpoints write the demos and jobs
-        # tables with hand-written SQL, so a migration that renames or retypes
-        # a column they use fails here rather than in production. -p 1: they all
-        # empty the demos table, so they must not run at once.
+        # packages/catalog, iam, the upload endpoints and the admin dashboard
+        # read and write the tables with hand-written SQL, so a migration that
+        # renames or retypes a column they use fails here rather than in
+        # production. -p 1: they all empty the same tables, so they must not
+        # run at once.
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
-        run: go test -p 1 -v -run "SaveLoad|Uploaders|UploadFlow|Queue|ShutdownHandsBack" ./catalog ./api/internal/uploads ./worker
+        run: >-
+          go test -p 1 -v
+          -run "SaveLoad|UploadFlow|Queue|ShutdownHandsBack|GrantRevoke|CustomRoles|SyncRestores|EveryRead|Guard|AccessChanges|RetryAndDemo"
+          ./catalog ./iam ./api/internal/uploads ./api/internal/admin ./worker
