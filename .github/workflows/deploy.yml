@@ -1,0 +1,195 @@
+# main → test → build once → staging → checks → approval → production.
+#
+#   test-go ─► image ─────────┐
+#   build-web ────────────────┼─► staging ─► production
+#   build-admin ──────────────┘   (deploy-to.yml, twice: the same steps,
+#                                  the same image and bundles)
+#
+# Everything is built ONCE and both environments get the same artifacts: the
+# API image by its commit tag, the two sites' dist/ folders as run artifacts.
+# So what you approved on staging is byte for byte what production runs.
+#
+# Production waits for a person to press Approve on the run page: the
+# `production` environment has a required reviewer (docs/staging.md). Without
+# that rule GitHub would not wait, so deploy-to.yml refuses to deploy
+# production until the rule exists - failing closed, not quietly shipping.
+#
+# Run by hand (Actions → deploy → Run workflow) on a branch, it deploys that
+# branch to staging and stops there: production only ever takes main.
+#
+# Rolling back is re-running an older run (Re-run all jobs): it goes through
+# staging and the approval again, then puts that commit's image and bundles
+# back. Migrations only move forward, so a rollback past a migration is a
+# new commit that undoes it, not a re-run.
+name: deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      # The API image: everything the api imports, and what it carries.
+      - "packages/api/**"
+      - "packages/collector/**"
+      - "packages/store/**"
+      - "packages/catalog/**"
+      - "packages/worker/**"
+      - "packages/iam/**"
+      - "packages/web/src/pros.json"
+      - "packages/go.mod"
+      - "packages/go.sum"
+      - "packages/Dockerfile"
+      # The two sites.
+      - "packages/web/**"
+      - "packages/admin/**"
+      - "assets/radar/**"
+      # The pipeline itself.
+      - ".github/workflows/deploy.yml"
+      - ".github/workflows/deploy-to.yml"
+      - ".github/scripts/smoke.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+  # deploy-to.yml reads the production environment's rules, to refuse a
+  # production deploy that nothing made wait for approval.
+  actions: read
+
+jobs:
+  test-go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: packages/go.mod
+          cache-dependency-path: packages/go.sum
+      - name: test
+        working-directory: packages
+        run: go test ./...
+
+  image:
+    needs: test-go
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.meta.outputs.tags }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}/api
+          # One immutable tag per commit. Not `latest`: Northflank needs to be
+          # told a specific thing to run, and a moving tag makes "what is
+          # actually deployed" unanswerable - in two environments, twice so.
+          tags: type=sha,format=long,prefix=
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: packages
+          file: packages/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: VERSION=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  build-web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: packages/web/package-lock.json
+      - run: npm ci
+      - run: npm test
+      # Syncs assets/radar → public/radar, typechecks app and Worker, then
+      # builds into dist/. Nothing in the bundle names an environment - asset
+      # URLs are relative and the API is reached through the Worker - so one
+      # build serves both.
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: packages/web/dist
+          if-no-files-found: error
+          retention-days: 30
+
+  build-admin:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/admin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: packages/admin/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: admin-dist
+          path: packages/admin/dist
+          if-no-files-found: error
+          retention-days: 30
+
+  staging:
+    needs: [image, build-web, build-admin]
+    uses: ./.github/workflows/deploy-to.yml
+    with:
+      environment: staging
+      image: ${{ needs.image.outputs.image }}
+      northflank-service: api-staging
+      api-url: https://p01--api-staging--vhddqzfzn725.code.run
+      site-url: https://cs2-demo-analyzer-staging.jeremy-jang.workers.dev
+      admin-url: https://cs2-demo-admin-staging.jeremy-jang.workers.dev
+      database-secret-name: STAGING_DATABASE_URL_MIGRATIONS
+    # Passed by name, never `secrets: inherit`: staging gets the staging
+    # database and nothing else. Were the names shared, a staging secret left
+    # unset would fall back to production's and staging would migrate the
+    # real database, unapproved.
+    secrets:
+      database-url: ${{ secrets.STAGING_DATABASE_URL_MIGRATIONS }}
+      northflank-api-key: ${{ secrets.NORTHFLANK_API_KEY }}
+      cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      access-client-id: ${{ secrets.STAGING_ACCESS_CLIENT_ID }}
+      access-client-secret: ${{ secrets.STAGING_ACCESS_CLIENT_SECRET }}
+
+  production:
+    needs: [image, staging]
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/deploy-to.yml
+    with:
+      environment: production
+      image: ${{ needs.image.outputs.image }}
+      northflank-service: api
+      api-url: https://p01--api--vhddqzfzn725.code.run
+      site-url: https://cs2-demo-analyzer.jeremy-jang.workers.dev
+      admin-url: https://cs2-demo-admin.jeremy-jang.workers.dev
+      database-secret-name: DATABASE_URL_MIGRATIONS
+    secrets:
+      database-url: ${{ secrets.DATABASE_URL_MIGRATIONS }}
+      northflank-api-key: ${{ secrets.NORTHFLANK_API_KEY }}
+      cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

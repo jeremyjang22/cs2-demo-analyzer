@@ -162,15 +162,166 @@ CREATE TABLE workers (
     job_id     bigint
 );
 
--- Who may upload demos through the site. Invitation-only (2026-11-26): an
--- upload is a stranger's file parsed on the owner's PC. A row rather than the
--- UPLOADERS variable it replaced, so inviting someone is one command
--- (demo-catalog uploaders add) that takes effect at once, instead of an edit
--- in Northflank and a restart. Not a reference to users, so someone can be
--- invited before they have ever signed in.
+-- RETIRED (December 2026): who may upload is now the 'uploader' role, in
+-- site_members below; the migration that made the roles copied every row
+-- across, and nothing reads this table any more. It is dropped by the NEXT
+-- migration rather than that one, because the deploy migrates before the new
+-- image rolls out and the old revision, still serving meanwhile, reads it.
 CREATE TABLE uploaders (
     steamid   bigint      PRIMARY KEY,
-    -- Who they are, for whoever reads the list later: a steamid says nothing.
     note      text,
     added_at  timestamptz NOT NULL DEFAULT now()
+);
+
+-- Who may do what (packages/iam). There are two kinds of account, and they
+-- never overlap: ADMIN accounts are email addresses, signed in to the admin
+-- dashboard through Cloudflare Access; SITE accounts are Steam accounts,
+-- signed in to the public site. Each role is for one of the two, and the
+-- foreign keys below hold every grant to its role's scope - an admin role
+-- cannot be granted to a steamid, nor a site role to an email, whatever the
+-- code above does.
+CREATE TYPE role_scope AS ENUM ('admin', 'site');
+
+-- A role is a named set of permissions. The permissions themselves are not
+-- rows: they are what the code checks, so they are constants in
+-- iam/permissions.go, and a name here that the code no longer knows is
+-- ignored rather than trusted.
+--
+-- The built-in roles (owner, admin, observer; uploader) are rewritten from
+-- the code each time the API starts, so a permission added later reaches
+-- them without a migration. Only the roles someone creates are edited here.
+CREATE TABLE roles (
+    name        text        PRIMARY KEY CHECK (name ~ '^[a-z][a-z0-9-]{0,31}$'),
+    -- Set when the role is made and never changed: changing it would leave
+    -- every holder with a role their kind of account cannot hold.
+    scope       role_scope  NOT NULL,
+    description text        NOT NULL DEFAULT '',
+    -- '*' is every admin permission, including ones added after the grant:
+    -- the owner role, so whoever runs the site never loses a new switch.
+    permissions text[]      NOT NULL DEFAULT '{}',
+    builtin     boolean     NOT NULL DEFAULT false,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    -- The target of the scoped foreign keys below.
+    UNIQUE (name, scope)
+);
+
+-- Steam accounts holding site roles. Not a reference to users, so someone
+-- can be granted a role before they have ever signed in - inviting an
+-- uploader by steamid, as the uploaders table allowed. Asked on every
+-- request rather than cached, so a revoke takes effect at once.
+CREATE TABLE site_members (
+    steamid    bigint      NOT NULL,
+    role       text        NOT NULL,
+    -- Always 'site': here only so the foreign key can name it.
+    scope      role_scope  NOT NULL DEFAULT 'site' CHECK (scope = 'site'),
+    -- Who they are, for whoever reads the list later: a steamid says nothing.
+    note       text,
+    -- The admin account that granted it; null from the command line.
+    granted_by text,
+    granted_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (steamid, role),
+    FOREIGN KEY (role, scope) REFERENCES roles (name, scope) ON DELETE CASCADE
+);
+
+CREATE INDEX site_members_role_idx ON site_members (role);
+
+-- Admin accounts: an email address, as Cloudflare Access reports it,
+-- lowercased. A row exists while the account holds at least one role
+-- (iam.RevokeAdmin removes it with the last). Holding a role here is what
+-- the API checks; reaching the dashboard at all is Cloudflare Access's
+-- policy, and docs/admin.md has the two together.
+CREATE TABLE admins (
+    email        text        PRIMARY KEY CHECK (email = lower(email) AND email ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$'),
+    note         text,
+    -- The admin account that added it; null from the command line.
+    added_by     text,
+    added_at     timestamptz NOT NULL DEFAULT now(),
+    -- The last request it made to the dashboard, to the minute.
+    last_seen_at timestamptz
+);
+
+CREATE TABLE admin_members (
+    email      text        NOT NULL REFERENCES admins (email) ON DELETE CASCADE,
+    role       text        NOT NULL,
+    -- Always 'admin': here only so the foreign key can name it.
+    scope      role_scope  NOT NULL DEFAULT 'admin' CHECK (scope = 'admin'),
+    granted_by text,
+    granted_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (email, role),
+    FOREIGN KEY (role, scope) REFERENCES roles (name, scope) ON DELETE CASCADE
+);
+
+CREATE INDEX admin_members_role_idx ON admin_members (role);
+
+-- Every change made through the dashboard or demo-catalog's role commands:
+-- who did what to which thing. Written in the same transaction as the change
+-- it describes, so the log cannot claim something that did not happen.
+CREATE TABLE audit_log (
+    id     bigserial   PRIMARY KEY,
+    at     timestamptz NOT NULL DEFAULT now(),
+    -- The admin account's email; null for the command line, which has the
+    -- database URL and no sign-in.
+    actor  text,
+    -- A dotted verb: admin.grant, member.grant, role.update, demo.update...
+    action text        NOT NULL,
+    -- A steamid, an email, a role, a demo or a job, as the action says.
+    target text        NOT NULL DEFAULT '',
+    detail jsonb
+);
+
+CREATE INDEX audit_log_at_idx ON audit_log (at DESC);
+
+CREATE TYPE event_kind AS ENUM ('view', 'error');
+
+-- How the site is used, reported by the page itself (web/src/telemetry.ts):
+-- one row per page view, and one per script error. From the browser rather
+-- than the Worker because the Worker never sees a page change - the app
+-- routes by query string without reloading - and because a crawler that runs
+-- no script reports nothing, which is most of the filtering a small site
+-- needs. Deleted after 180 days (api/internal/telemetry).
+--
+-- No IP address, no user agent string. A visitor is a random id the page
+-- keeps in localStorage: enough to count people, and nothing to identify
+-- them by.
+CREATE TABLE events (
+    id       bigserial   PRIMARY KEY,
+    at       timestamptz NOT NULL DEFAULT now(),
+    kind     event_kind  NOT NULL,
+    visitor  uuid        NOT NULL,
+    -- From the session cookie, by the API - never from the request body.
+    steamid  bigint,
+    -- The route's view (home, viewer, analytics, pros, admin...), and the
+    -- demo it showed, if any.
+    view     text        NOT NULL,
+    demo     text,
+    -- The host a visit came from, never the full URL: a referring URL can
+    -- carry someone else's query string.
+    referrer text,
+    -- 'mobile' or 'desktop', by screen width.
+    device   text,
+    -- An error's message, cut to 500 characters.
+    detail   text
+);
+
+CREATE INDEX events_at_idx ON events (at);
+CREATE INDEX events_steamid_idx ON events (steamid, at) WHERE steamid IS NOT NULL;
+
+-- The API's own requests, counted per minute, per route and status
+-- (api/internal/telemetry). Counted in memory and written once a minute, so
+-- a request costs no database write. Several API instances add into the same
+-- row. Deleted after 90 days.
+CREATE TABLE api_metrics (
+    minute   timestamptz NOT NULL,
+    -- The ServeMux pattern ("GET /uploads/{id}/complete"), not the path, so
+    -- one route is one row whatever ids it was called with.
+    route    text        NOT NULL,
+    status   smallint    NOT NULL,
+    count    integer     NOT NULL,
+    total_ms bigint      NOT NULL,
+    max_ms   integer     NOT NULL,
+    -- How many requests took at most 10, 25, 50, 100, 250, 500, 1000, 2500
+    -- ms, and longer: telemetry.Bounds. A latency percentile cannot be added
+    -- up from averages, but it can from a histogram.
+    buckets  integer[]   NOT NULL,
+    PRIMARY KEY (minute, route, status)
 );

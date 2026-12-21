@@ -1,1 +1,4 @@
 .env
+# .env.staging and the like hold real credentials too; the example does not.
+.env.*
+!.env.example

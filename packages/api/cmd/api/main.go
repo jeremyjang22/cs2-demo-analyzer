@@ -1,5 +1,7 @@
-// Command api serves the demo viewer's backend: Steam login, and taking
-// uploads into the processing queue (internal/uploads; demo-worker parses).
+// Command api serves the demo viewer's backend: Steam login, taking uploads
+// into the processing queue (internal/uploads; demo-worker parses), the admin
+// dashboard (internal/admin), and the site's own telemetry
+// (internal/telemetry).
 //
 // One binary will eventually run both the HTTP API and the parse worker. They
 // share the collector package and the database, and splitting them into two
@@ -12,18 +14,25 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jeremyjang22/cs2-demo-analyzer/packages/api/internal/admin"
 	"github.com/jeremyjang22/cs2-demo-analyzer/packages/api/internal/auth"
+	"github.com/jeremyjang22/cs2-demo-analyzer/packages/api/internal/cfaccess"
 	"github.com/jeremyjang22/cs2-demo-analyzer/packages/api/internal/config"
+	"github.com/jeremyjang22/cs2-demo-analyzer/packages/api/internal/telemetry"
 	"github.com/jeremyjang22/cs2-demo-analyzer/packages/api/internal/uploads"
+	"github.com/jeremyjang22/cs2-demo-analyzer/packages/catalog"
+	"github.com/jeremyjang22/cs2-demo-analyzer/packages/iam"
 	"github.com/jeremyjang22/cs2-demo-analyzer/packages/store"
 )
 
@@ -67,22 +76,61 @@ func run(log *slog.Logger) error {
 	}
 	log.Info("database ready")
 
+	// The built-in roles are the code's: put them back to what it says, so a
+	// permission added in this release reaches them before anyone asks.
+	if err := iam.Sync(ctx, pool); err != nil {
+		return fmt.Errorf("sync built-in roles: %w", err)
+	}
+
+	srv := &server{cfg: cfg, pool: pool, log: log}
+	srv.admin = &admin.Service{DB: pool, Origin: cfg.AdminOrigin, Site: cfg.WebOrigin, SteamAPIKey: cfg.SteamAPIKey, Log: log}
+	switch {
+	case cfg.AccessTeam != "":
+		v := &cfaccess.Verifier{Issuer: cfaccess.Issuer(cfg.AccessTeam), Audience: cfg.AccessAud, Client: &http.Client{Timeout: 10 * time.Second}}
+		srv.admin.Identify = func(r *http.Request) (string, error) {
+			id, err := v.FromRequest(r)
+			return id.Email, err
+		}
+		log.Info("admin dashboard on", "access", v.Issuer, "origin", cfg.AdminOrigin)
+	case cfg.AdminDevEmail != "":
+		srv.admin.Identify = func(*http.Request) (string, error) { return cfg.AdminDevEmail, nil }
+		log.Warn("admin dashboard in DEVELOPMENT mode: every request is " + cfg.AdminDevEmail)
+	default:
+		log.Warn("admin dashboard off: set ACCESS_TEAM, ACCESS_AUD and ADMIN_ORIGIN (docs/admin.md)")
+	}
+
 	// Uploads need the bucket. Without its keys the API still serves
 	// sign-in, and says uploads are unavailable rather than failing to start.
-	up := &uploads.Service{DB: pool, Cfg: cfg.Uploads}
+	// The dashboard's retries, job logs and demo edits need it too.
+	srv.uploads = &uploads.Service{DB: pool, Cfg: cfg.Uploads}
 	if st, err := store.FromEnv(); err != nil {
 		log.Warn("uploads off", "why", err.Error())
 	} else {
-		up.Store = st
+		srv.uploads.Store = st
+		srv.admin.Bucket = st
 		log.Info("uploads on")
+		// Changing a demo from the dashboard regenerates the index, which
+		// lists each demo's pros: it needs the pro catalogue, which the image
+		// carries (Dockerfile) and a local run reads from web/src.
+		if pros, err := catalog.LoadPros(cfg.ProsPath); err != nil {
+			log.Warn("demo editing off", "why", err.Error())
+		} else {
+			srv.admin.Publisher = &catalog.Publisher{DB: pool, Store: st, Pros: pros, Log: io.Discard}
+		}
 	}
-	// Left over from before the uploaders table: say so rather than let
+	// Left over from before the uploader role: say so rather than let
 	// someone edit it and wonder why nothing changes.
 	if os.Getenv("UPLOADERS") != "" {
-		log.Warn("UPLOADERS is no longer read; who may upload is the uploaders table (demo-catalog uploaders add <steamid>)")
+		log.Warn("UPLOADERS is no longer read; who may upload is the uploader role (the admin page, or demo-catalog grant <steamid> uploader)")
 	}
 
-	srv := &server{cfg: cfg, pool: pool, log: log, uploads: up}
+	srv.metrics = &telemetry.Recorder{DB: pool, Log: log}
+	metricsDone := make(chan struct{})
+	go func() {
+		srv.metrics.Run(ctx)
+		close(metricsDone)
+	}()
+
 	httpSrv := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           srv.routes(),
@@ -104,7 +152,10 @@ func run(log *slog.Logger) error {
 	// keeps a deploy from cutting someone off mid-response.
 	shutCtx, cancelShut := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancelShut()
-	return httpSrv.Shutdown(shutCtx)
+	err = httpSrv.Shutdown(shutCtx)
+	// The last minute's request counts, written before the pool closes.
+	<-metricsDone
+	return err
 }
 
 type server struct {
@@ -112,6 +163,8 @@ type server struct {
 	pool    *pgxpool.Pool
 	log     *slog.Logger
 	uploads *uploads.Service
+	admin   *admin.Service
+	metrics *telemetry.Recorder
 }
 
 func (s *server) routes() http.Handler {
@@ -124,20 +177,37 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /uploads", s.listUploads)
 	mux.HandleFunc("POST /uploads", s.startUpload)
 	mux.HandleFunc("POST /uploads/{id}/complete", s.completeUpload)
-	return s.withCORS(mux)
+	mux.Handle("POST /events", &telemetry.Intake{DB: s.pool, Log: s.log, Viewer: s.viewer})
+	s.admin.Register(mux)
+	// Outside CORS and the mux, so every answer is counted - a preflight
+	// excepted - including the ones that never reach a handler.
+	return s.metrics.Middleware(s.withCORS(mux))
+}
+
+// viewer is the signed-in steamid on a request, or 0.
+func (s *server) viewer(r *http.Request) uint64 {
+	sess, err := auth.FromRequest(s.cfg.SessionKey, r)
+	if err != nil {
+		return 0
+	}
+	return sess.SteamID
 }
 
 // withCORS allows exactly the configured frontend origin. Credentials are
 // required because the session is a cookie, and a wildcard origin is not
 // permitted alongside credentials - so this must be the specific origin.
+//
+// Never on /admin/*: the dashboard calls its API same-origin through its own
+// Worker, so it needs no CORS, and granting the public site's origin there
+// would hand anything running on that site a way in.
 func (s *server) withCORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Origin") == s.cfg.WebOrigin {
+		if r.Header.Get("Origin") == s.cfg.WebOrigin && !strings.HasPrefix(r.URL.Path, "/admin/") {
 			h := w.Header()
 			h.Set("Access-Control-Allow-Origin", s.cfg.WebOrigin)
 			h.Set("Access-Control-Allow-Credentials", "true")
 			h.Set("Access-Control-Allow-Headers", "Content-Type")
-			h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			h.Set("Vary", "Origin")
 		}
 		if r.Method == http.MethodOptions {
@@ -166,12 +236,11 @@ func (s *server) health(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) steamLogin(w http.ResponseWriter, r *http.Request) {
-	returnTo := s.cfg.PublicURL + "/auth/steam/callback"
-	http.Redirect(w, r, auth.RedirectURL(s.cfg.PublicURL, returnTo), http.StatusFound)
+	http.Redirect(w, r, auth.RedirectURL(s.cfg.PublicURL, s.cfg.PublicURL+"/auth/steam/callback"), http.StatusFound)
 }
 
 func (s *server) steamCallback(w http.ResponseWriter, r *http.Request) {
-	steamID, err := auth.Verify(r.Context(), auth.DefaultClient, r.URL.Query())
+	steamID, err := auth.Verify(r.Context(), auth.DefaultClient, r.URL.Query(), s.cfg.PublicURL+"/auth/steam/callback")
 	if err != nil {
 		s.log.Warn("steam login rejected", "err", err)
 		http.Error(w, "steam login failed", http.StatusUnauthorized)

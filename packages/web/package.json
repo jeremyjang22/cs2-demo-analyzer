@@ -13,7 +13,7 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.worker.json",
     "radar": "node scripts/sync-radar.mjs",
     "index-demos": "node scripts/index-demos.mjs",
-    "deploy": "npm run build && wrangler deploy",
+    "deploy": "npm run build && wrangler deploy --env=",
     "upload-data": "node scripts/upload-data.mjs",
     "vendor-equipment": "node scripts/vendor-equipment.mjs",
     "set-info": "node scripts/set-info.mjs"

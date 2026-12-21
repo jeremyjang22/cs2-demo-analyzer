@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Analytics from "./components/Analytics";
 import Compare from "./components/Compare";
 import Home from "./components/Home";
@@ -6,6 +6,7 @@ import { ProPage, ProsIndex } from "./components/Pros";
 import Starters from "./components/Starters";
 import Viewer from "./components/Viewer";
 import { routeFrom, type Route } from "./route";
+import { reportErrors, reportView } from "./telemetry";
 
 /**
  * The whole router.
@@ -28,6 +29,14 @@ export default function App() {
     addEventListener("popstate", onPop);
     return () => removeEventListener("popstate", onPop);
   }, []);
+
+  // A view is reported when the page changes, not when its state does: the
+  // viewer rewrites ?t= as it plays, and that is one view, not hundreds.
+  const current = useRef(route);
+  current.current = route;
+  const viewKey = JSON.stringify([route.view, "demo" in route ? route.demo : null]);
+  useEffect(() => reportView(current.current), [viewKey]);
+  useEffect(() => reportErrors(() => current.current), []);
 
   if (route.view === "home") return <Home />;
   if (route.view === "analytics") return <Analytics key={route.demo} demo={route.demo} />;

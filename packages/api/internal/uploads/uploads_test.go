@@ -91,9 +91,10 @@ func TestUploadFlow(t *testing.T) {
 	defer db.Close()
 	for _, q := range []string{
 		`DELETE FROM demos`,
-		`DELETE FROM uploaders`,
+		`DELETE FROM site_members`,
 		`INSERT INTO users (steamid, display_name) VALUES (76561198230376396, 'me'), (76561198000000001, 'other') ON CONFLICT DO NOTHING`,
-		`INSERT INTO uploaders (steamid) VALUES (76561198230376396), (76561198000000001)`,
+		`INSERT INTO roles (name, scope, permissions, builtin) VALUES ('uploader', 'site', '{demos.upload}', true) ON CONFLICT DO NOTHING`,
+		`INSERT INTO site_members (steamid, role) VALUES (76561198230376396, 'uploader'), (76561198000000001, 'uploader')`,
 	} {
 		if _, err := db.Exec(ctx, q); err != nil {
 			t.Fatal(err)

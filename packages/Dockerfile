@@ -12,7 +12,7 @@ RUN go mod download
 COPY . .
 # CGO off produces a static binary, which is what lets the runtime stage be
 # a bare alpine with nothing else in it.
-# VERSION is the commit (deploy-api passes github.sha), reported by /health.
+# VERSION is the commit (deploy.yml passes github.sha), reported by /health.
 ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -ldflags="-s -w -X main.version=${VERSION}" -o /out/api ./api/cmd/api
 
@@ -22,5 +22,10 @@ FROM alpine:3.21
 RUN apk add --no-cache ca-certificates && adduser -D -u 10001 app
 USER app
 COPY --from=build /out/api /usr/local/bin/api
+# The pro catalogue: the dashboard regenerates the demo index after a demo is
+# changed, and the index lists each demo's pros. A change to pros.json
+# redeploys the API (deploy.yml) so this copy keeps up.
+COPY --from=build /src/web/src/pros.json /etc/cs2/pros.json
+ENV PROS_PATH=/etc/cs2/pros.json
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/api"]

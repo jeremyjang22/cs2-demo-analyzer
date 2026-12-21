@@ -12,6 +12,10 @@ Backend for the hosted viewer: Steam login now, uploads and parsing later.
 | `cmd/api/` | the HTTP server |
 | `internal/auth/` | Steam OpenID + signed session cookies |
 | `internal/config/` | fail-fast environment loading |
+| `internal/uploads/` | uploads into the processing queue |
+| `internal/admin/` | the admin dashboard's endpoints, each behind one permission (`docs/admin.md`) |
+| `internal/cfaccess/` | verifies the Cloudflare Access token on every admin request |
+| `internal/telemetry/` | request counts per minute, and the page's views and errors |
 
 ## Migrations
 

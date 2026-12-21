@@ -53,9 +53,17 @@ func RedirectURL(realm, returnTo string) string {
 // the whole assertion back to Steam with mode=check_authentication and let it
 // confirm. Trusting the query string without this step would let anyone log in
 // as anyone by editing a URL.
-func Verify(ctx context.Context, client *http.Client, params url.Values) (uint64, error) {
+//
+// returnTo is the callback this assertion must have been issued for. Steam
+// signs return_to but does not compare it with anything - that is the relying
+// party's job. With two sign-ins (the site's and the admin dashboard's) an
+// assertion minted for one would otherwise be accepted by the other.
+func Verify(ctx context.Context, client *http.Client, params url.Values, returnTo string) (uint64, error) {
 	if params.Get("openid.mode") == "" {
 		return 0, errors.New("not an openid callback")
+	}
+	if got, _, _ := strings.Cut(params.Get("openid.return_to"), "?"); got != returnTo {
+		return 0, fmt.Errorf("assertion was issued for %q, not %q", got, returnTo)
 	}
 
 	check := url.Values{}

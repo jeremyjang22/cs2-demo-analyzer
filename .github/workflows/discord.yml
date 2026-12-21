@@ -14,7 +14,7 @@ on:
   # workflow_run only ever fires for workflows on the default branch, which is
   # exactly the set that deploys.
   workflow_run:
-    workflows: [deploy-web, deploy-api]
+    workflows: [deploy]
     types: [completed]
 
 permissions:

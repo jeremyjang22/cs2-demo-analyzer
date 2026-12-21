@@ -1,5 +1,5 @@
 {
-  // Deployed by .github/workflows/deploy-web.yml. `npm run build` must run
+  // Deployed by .github/workflows/deploy.yml. `npm run build` must run
   // first: `assets.directory` below is the Vite output, not a source folder.
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "cs2-demo-analyzer",
@@ -43,5 +43,29 @@
     // The Northflank service URL. Not a secret — it is a public hostname, and
     // keeping it here means the value that shipped is visible in the diff.
     "API_ORIGIN": "https://p01--api--vhddqzfzn725.code.run"
+  },
+
+  // Staging: `wrangler deploy --env staging`, run by .github/workflows/deploy.yml
+  // before production (docs/staging.md). Its own Worker, bucket and API, so
+  // nothing done there reaches the real site. Vars and bindings are NOT
+  // inherited from the top level - wrangler copies neither - so both are
+  // spelled out again here; leave one out and staging silently reads nothing.
+  // Its SESSION_KEY is a separate secret: `wrangler secret put SESSION_KEY
+  // --env staging`, with the staging API's value, never production's.
+  "env": {
+    "staging": {
+      "name": "cs2-demo-analyzer-staging",
+      "r2_buckets": [
+        {
+          "binding": "DEMOS",
+          "bucket_name": "cs2-demo-payloads-staging"
+        }
+      ],
+      "vars": {
+        // The staging service on Northflank, in the same project as
+        // production's: api-staging.
+        "API_ORIGIN": "https://p01--api-staging--vhddqzfzn725.code.run"
+      }
+    }
   }
 }

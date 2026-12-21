@@ -24,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jeremyjang22/cs2-demo-analyzer/packages/catalog"
+	"github.com/jeremyjang22/cs2-demo-analyzer/packages/iam"
 	"github.com/jeremyjang22/cs2-demo-analyzer/packages/store"
 	"github.com/jeremyjang22/cs2-demo-analyzer/packages/worker"
 )
@@ -35,8 +36,8 @@ type Storage interface {
 	Size(ctx context.Context, key string) (int64, error)
 }
 
-// Config is the rules. Who may upload at all is not here but in the
-// uploaders table (catalog.IsUploader), so it changes without a restart.
+// Config is the rules. Who may upload at all is not here but the
+// demos.upload permission (packages/iam), so it changes without a restart.
 type Config struct {
 	MaxBytes int64
 	// DailyLimit is uploads per uploader per rolling 24 hours.
@@ -92,12 +93,13 @@ type Ticket struct {
 }
 
 // Allowed reports whether steamid may upload at all, now: storage is
-// configured and they are on the allowlist. An error is a refusal too.
+// configured and one of their roles holds demos.upload. An error is a
+// refusal too.
 func (s *Service) Allowed(ctx context.Context, steamid uint64) (bool, error) {
 	if s.Store == nil {
 		return false, nil
 	}
-	return catalog.IsUploader(ctx, s.DB, steamid)
+	return iam.CanSteam(ctx, s.DB, steamid, iam.UploadDemos)
 }
 
 var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)

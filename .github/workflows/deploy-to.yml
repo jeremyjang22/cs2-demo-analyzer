@@ -1,0 +1,207 @@
+# One environment's deploy, called by deploy.yml for staging, then production.
+#
+# One job, so one approval: GitHub asks a reviewer once per job that names a
+# protected environment, and production's steps have to run in this order
+# anyway. The order matters and is not arbitrary:
+#
+#   1. migrate the database   the code that needs a column never starts
+#                             before the column exists
+#   2. roll out the API       and wait until THIS commit answers /health
+#   3. publish the Workers    the site never calls an API route that is not
+#                             there yet
+#   4. check from outside     smoke.py, through the Workers
+#
+# Migrating first works as long as migrations are additive: the old API
+# revision keeps serving during the rollout and must still read the database.
+# A destructive change (dropping or renaming a column the running code still
+# selects) is split across two deploys: add and backfill first, remove only
+# once nothing references it.
+name: deploy-to
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: staging or production; also the GitHub environment
+        type: string
+        required: true
+      image:
+        description: the API image, ghcr.io/...:<commit>
+        type: string
+        required: true
+      northflank-service:
+        type: string
+        required: true
+      api-url:
+        description: the Northflank service's own address, for /health
+        type: string
+        required: true
+      site-url:
+        type: string
+        required: true
+      admin-url:
+        type: string
+        required: true
+      database-secret-name:
+        description: the repository secret database-url came from, for error messages
+        type: string
+        required: true
+    secrets:
+      database-url:
+        required: true
+      northflank-api-key:
+        required: true
+      cloudflare-api-token:
+        required: true
+      cloudflare-account-id:
+        required: true
+      access-client-id:
+        required: false
+      access-client-secret:
+        required: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ inputs.site-url }}
+    # Never two deploys to one environment at once: two migrations against the
+    # same database, or an older rollout finishing after a newer one.
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+      cancel-in-progress: false
+    steps:
+      - name: production waits for a person
+        if: inputs.environment == 'production'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # A job only waits for approval if the environment has a required
+        # reviewer. Without one it starts straight away - so check, and stop
+        # before anything is touched rather than deploy unreviewed because a
+        # setting was missing.
+        run: |
+          rules=$(gh api "repos/$GITHUB_REPOSITORY/environments/production" --jq '[.protection_rules[]?.type] | join(",")')
+          case ",$rules," in
+            *,required_reviewers,*) echo "production requires a reviewer: ok" ;;
+            *) echo "::error::the production environment has no required reviewer, so nothing waited for approval. Add one (docs/staging.md) and re-run."; exit 1 ;;
+          esac
+
+      - uses: actions/checkout@v4
+
+      - name: everything this environment needs is set
+        env:
+          DATABASE_URL: ${{ secrets.database-url }}
+          NORTHFLANK_API_KEY: ${{ secrets.northflank-api-key }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.cloudflare-api-token }}
+        run: |
+          missing=""
+          [ -n "$DATABASE_URL" ] || missing="$missing ${{ inputs.database-secret-name }}"
+          [ -n "$NORTHFLANK_API_KEY" ] || missing="$missing NORTHFLANK_API_KEY"
+          [ -n "$CLOUDFLARE_API_TOKEN" ] || missing="$missing CLOUDFLARE_API_TOKEN"
+          if [ -n "$missing" ]; then
+            echo "::error::repository secrets not set:$missing (docs/staging.md)"; exit 1
+          fi
+
+      - uses: ariga/setup-atlas@v0
+
+      - name: migrate the database
+        working-directory: packages/api
+        env:
+          # Supabase's SESSION pooler (port 5432), ending in
+          # ?search_path=public&sslmode=require. Session, because migrations
+          # need real session state the transaction pooler (6543) does not
+          # keep; the pooler rather than the direct host, because the direct
+          # host is IPv6-only and these runners are not.
+          DATABASE_URL: ${{ secrets.database-url }}
+        # Flags rather than `--env db`, deliberately. atlas.hcl declares a dev
+        # database for computing diffs, and resolving that env here would
+        # demand a DATABASE_DEV_URL no deployed environment has reason to own.
+        # --revisions-schema mirrors atlas.hcl's revisions_schema = "public",
+        # which exists because the connection is scoped to public and cannot
+        # reach Atlas's default bookkeeping schema.
+        run: |
+          atlas migrate apply \
+            --dir "file://migrations" \
+            --url "$DATABASE_URL" \
+            --revisions-schema public
+
+      - name: roll out the API
+        uses: northflank/deploy-to-northflank@v1
+        with:
+          northflank-api-key: ${{ secrets.northflank-api-key }}
+          project-id: ${{ vars.NORTHFLANK_PROJECT_ID }}
+          service-id: ${{ inputs.northflank-service }}
+          image-path: ${{ inputs.image }}
+          # No credentials-id: the GHCR package is public, so Northflank pulls
+          # anonymously. If the package is ever made private, add a registry
+          # credential under Northflank's team-level Integrations → Registries
+          # and pass its id here.
+
+      - name: wait for the new revision to answer
+        env:
+          HEALTH: ${{ inputs.api-url }}/health
+        # Northflank returns as soon as it has accepted the rollout, which is
+        # not the same as the new container serving. Poll /health so a failed
+        # boot - a bad connection string, a missing secret - shows up as a red
+        # deploy here instead of as 502s later. It must be THIS commit
+        # answering: the old revision keeps serving, healthy, until the new
+        # one takes over, and on 2026-11-27 this check passed against it.
+        run: |
+          for i in $(seq 1 30); do
+            body=$(curl -fsS --max-time 10 "$HEALTH" 2>/dev/null || true)
+            case "$body" in
+              *'"database":"ok"'*'"version":"'"$GITHUB_SHA"'"'*) echo "healthy: $body"; exit 0 ;;
+            esac
+            echo "attempt $i: not ready yet"
+            sleep 10
+          done
+          echo "::error::the API never reported healthy at $GITHUB_SHA after 5 minutes (last answer: $body)"
+          exit 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            packages/web/package-lock.json
+            packages/admin/package-lock.json
+
+      # The bundles built once in deploy.yml, not rebuilt here: staging and
+      # production serve the same files.
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: packages/web/dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: admin-dist
+          path: packages/admin/dist
+
+      - name: publish the Workers
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.cloudflare-api-token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.cloudflare-account-id }}
+          # wrangler.jsonc: the top level is production, env.staging is
+          # staging. --env= names the top level explicitly, so production is
+          # never a side effect of a missing flag. (Not `x && '' || y`: an
+          # empty string is falsy in an expression, so that yields y.)
+          WRANGLER_ENV: ${{ inputs.environment != 'production' && inputs.environment || '' }}
+        # npm ci for the wrangler each package pins; the Worker scripts are
+        # bundled from this checkout, which is the same commit as the dist.
+        run: |
+          for pkg in web admin; do
+            echo "::group::$pkg"
+            (cd "packages/$pkg" && npm ci --no-audit --no-fund && npx wrangler deploy --env="$WRANGLER_ENV")
+            echo "::endgroup::"
+          done
+
+      - name: check it from outside
+        env:
+          CF_ACCESS_CLIENT_ID: ${{ secrets.access-client-id }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.access-client-secret }}
+        run: >-
+          python3 .github/scripts/smoke.py
+          --sha "$GITHUB_SHA"
+          --site "${{ inputs.site-url }}"
+          --admin "${{ inputs.admin-url }}"
