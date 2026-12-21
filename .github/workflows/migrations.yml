@@ -21,7 +21,7 @@ on:
       - "packages/api/internal/telemetry/**"
       - ".github/workflows/migrations.yml"
   # Branches here are usually merged straight to main, which no pull_request
-  # event sees. This runs alongside deploy-api's apply; a red run here says
+  # event sees. This runs alongside deploy.yml's apply; a red run here says
   # what broke in plain terms.
   push:
     branches: [main]
@@ -61,7 +61,7 @@ jobs:
       - name: apply every migration to an empty database
         working-directory: packages/api
         run: |
-          # The same flags as the production apply in deploy-api.yml, so a pass
+          # The same flags as the apply in deploy-to.yml, so a pass
           # here means the same command will pass there.
           atlas migrate apply \
             --dir "file://migrations" \

@@ -93,6 +93,13 @@ jobs:
       # Typechecks the dashboard and its Worker, then bundles.
       - run: npm run build
 
+  # The deploy pipeline's own check script (.github/scripts/smoke.py).
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s .github/scripts -p "*_test.py" -v
+
   # The Docker build is the artifact the API deploy ships. Building it on a PR
   # costs a minute and turns "the image does not build" from a deploy-time
   # failure into a review-time one.

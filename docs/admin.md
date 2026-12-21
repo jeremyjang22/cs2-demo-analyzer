@@ -139,7 +139,7 @@ holds the database URL could already do anything.
 
 The `uploaders` table became the `uploader` site role in migration
 `*_iam_telemetry`. Every row was copied into `site_members`. The table itself
-stays one more release, unread, because `deploy-api` migrates before the new
+stays one more release, unread, because the deploy migrates before the new
 image rolls out and the old revision reads it meanwhile. Drop it in the next
 migration.
 
@@ -148,8 +148,9 @@ migration.
 Once, in this order. Until it is done the API logs "admin dashboard off" and
 every admin route answers 503. The site is unaffected.
 
-1. **Deploy the dashboard's Worker.** `deploy-admin.yml` does it on `main`,
-   or `cd packages/admin && npm run deploy`. It is the `cs2-demo-admin`
+1. **Deploy the dashboard's Worker.** `deploy.yml` does it on `main`, to
+   staging and then, approved, to production; each has its own Worker and
+   its own Access application, set up the same way (`docs/staging.md`). It is the `cs2-demo-admin`
    Worker, at `cs2-demo-admin.<your account>.workers.dev` unless you give it
    a custom domain.
 2. **Put Access in front of it.** In the Zero Trust dashboard, add a

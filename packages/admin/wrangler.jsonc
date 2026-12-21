@@ -1,7 +1,7 @@
 {
   // The admin dashboard: a separate Worker from the site (packages/web), at
   // its own address, behind Cloudflare Access. Deployed by
-  // .github/workflows/deploy-admin.yml; docs/admin.md has the Access setup,
+  // .github/workflows/deploy.yml (staging, then production); docs/admin.md has the Access setup,
   // which is done once in the Zero Trust dashboard, not here.
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "cs2-demo-admin",
@@ -22,5 +22,17 @@
     // The same Northflank API the site uses. Not a secret: a public hostname,
     // and the API checks the Access token on every admin request itself.
     "API_ORIGIN": "https://p01--api--vhddqzfzn725.code.run"
+  },
+
+  // Staging (docs/staging.md): its own Worker in front of the staging API,
+  // with its own Access application. Vars are not inherited by an env, so
+  // API_ORIGIN is repeated; without it every call would answer 503.
+  "env": {
+    "staging": {
+      "name": "cs2-demo-admin-staging",
+      "vars": {
+        "API_ORIGIN": "https://p01--api-staging--vhddqzfzn725.code.run"
+      }
+    }
   }
 }

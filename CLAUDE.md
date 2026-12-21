@@ -178,8 +178,9 @@ npm run typecheck                # app + Cloudflare Worker
 npm run build                    # typecheck + bundle
 npm run upload-data              # publish public/data's demos: demo-catalog put
                                  # ^ --unlist <demo> removes one
-npm run deploy                   # build + wrangler deploy, if you ever need to
-                                 # bypass CI; normally main does this for you
+npm run upload-data -- --staging # the sample demos, to staging (api/.env.staging)
+npm run deploy                   # build + wrangler deploy to PRODUCTION, skipping
+                                 # staging and the approval; normally main does it
 
 # `dev` and `build` both run `radar` and `index-demos` first. Those regenerate
 # the map images and the demo list from what is on disk, so a demo you just
@@ -211,7 +212,9 @@ Six services. The browser only ever talks to the first one.
   just a row per person who signed in. (Moved from Neon in November 2026 over
   free-tier usage; the free plan pauses a project after a week with no
   activity, and the dashboard wakes it.)
-- **GitHub Actions** — runs the tests on every push, and deploys on `main`.
+- **GitHub Actions** — runs the tests on every push. A push to `main`
+  deploys to **staging**, a second copy of every service above, and waits
+  for you to approve it before production (`docs/staging.md`).
 - **Steam** — handles login. We never see a password.
 
 The Worker sitting in front is not decoration. The API sets its session cookie

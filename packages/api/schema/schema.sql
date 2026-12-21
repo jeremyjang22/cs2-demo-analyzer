@@ -165,7 +165,7 @@ CREATE TABLE workers (
 -- RETIRED (December 2026): who may upload is now the 'uploader' role, in
 -- site_members below; the migration that made the roles copied every row
 -- across, and nothing reads this table any more. It is dropped by the NEXT
--- migration rather than that one, because deploy-api migrates before the new
+-- migration rather than that one, because the deploy migrates before the new
 -- image rolls out and the old revision, still serving meanwhile, reads it.
 CREATE TABLE uploaders (
     steamid   bigint      PRIMARY KEY,

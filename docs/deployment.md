@@ -5,27 +5,26 @@ Northflank runs the API container, Cloudflare Workers serves everything the
 browser touches.
 
 ```
-                 push to main
+   push to main ─► deploy.yml
                       │
-        ┌─────────────┴─────────────┐
-        ▼                           ▼
-   deploy-api.yml              deploy-web.yml
-        │                           │
-   go test                     npm test
-        │                           │
-   build image                 npm run build  ──► dist/
-        │                           │
-   push ghcr.io                wrangler deploy
-        │                           │
-   atlas migrate ──► Supabase       ▼
-        │                     Cloudflare Worker
-   northflank deploy                │
-        │                    ┌──────┼──────┐
-        ▼                    ▼      ▼      ▼
-   Northflank service     /api/*  /data/*  /*
-        ▲                    │      │      │
-        └────────────────────┘   R2 bucket  static assets
+   go test ─► image ─► ghcr.io      npm test + build ─► dist/  (site, dashboard)
+                      │                     │
+                      ▼                     ▼
+   staging:     migrate ─► Northflank ─► wait for /health ─► wrangler deploy ─► smoke
+                      │
+                 [ Approve ]   (docs/staging.md)
+                      ▼
+   production:  migrate ─► Northflank ─► wait for /health ─► wrangler deploy ─► smoke
+                 Supabase     api           this commit       site Worker ─┬─ /api/*  → Northflank
+                                                              dashboard    ├─ /data/* → R2 bucket
+                                                                           └─ /*      → static assets
 ```
+
+Every push to `main` goes to **staging** first and waits for a person to
+approve it before **production**. Staging is a full second copy, with its own
+database, API, bucket and Workers; [`docs/staging.md`](staging.md) has what
+it is and how to set it up. This page describes production; staging's
+settings mirror it.
 
 **One origin.** The browser only ever talks to the Worker. `/api/*` is proxied
 to Northflank, `/data/*` comes out of R2, everything else is the SPA. That is
@@ -68,7 +67,7 @@ everything uses: `postgresql://postgres.<ref>:<password>@aws-1-<region>.pooler.s
 For Atlas (the GitHub secret and your local `.env`), append
 `?search_path=public&sslmode=require`, which keeps it out of Supabase's own
 schemas. Create the tables once with `./migrate.sh migrate apply` from
-`packages/api`; after that `deploy-api.yml` applies new migrations.
+`packages/api`; after that `deploy.yml` applies new migrations.
 
 The free plan **pauses a project after seven days with no activity**. Restore
 it from the dashboard; `/api/health` reports the database unreachable until
@@ -76,11 +75,11 @@ then.
 
 ### 2. GHCR
 
-Nothing to create; `deploy-api.yml` pushes with the built-in `GITHUB_TOKEN`.
+Nothing to create; `deploy.yml` pushes with the built-in `GITHUB_TOKEN`.
 Images land at `ghcr.io/<owner>/cs2-demo-analyzer/api`.
 
 **The package starts private — make it public** so Northflank can pull it
-without a stored credential. After the first `deploy-api.yml` run has pushed an
+without a stored credential. After the first `deploy.yml` run has pushed an
 image:
 
 > GitHub → your profile → **Packages** → `cs2-demo-analyzer/api` → **Package
@@ -160,8 +159,8 @@ npx wrangler r2 bucket create cs2-demo-payloads
 ```
 
 Then edit `packages/web/wrangler.jsonc` and replace `API_ORIGIN` with the real
-Northflank service URL (both occurrences — the top-level one and the `preview`
-env).
+Northflank service URL (the top level is production; `env.staging` is
+staging's).
 
 An API token with **Workers Scripts: Edit** and **Workers R2 Storage: Edit**,
 from My Profile → API Tokens, becomes `CLOUDFLARE_API_TOKEN`. The account ID is
@@ -198,27 +197,31 @@ keeping them out of the secret store means you can read them in a log:
 | Variable | Example |
 |---|---|
 | `NORTHFLANK_PROJECT_ID` | `cs2-demo-analyzer` |
-| `NORTHFLANK_SERVICE_ID` | `api` |
-| `API_HEALTH_URL` | `https://<your-domain>/api/health` (optional) |
 
-**Environment** (Settings → Environments): create one named `production`. The
-migrate and deploy jobs reference it, so adding a required reviewer there turns
-every schema change into something a human approves. Without it they run
-unattended, which is a valid choice — just make it on purpose.
+The service ids and every address the deploy checks are written in
+`deploy.yml` itself, one block per environment. (`NORTHFLANK_SERVICE_ID` and
+`API_HEALTH_URL` are no longer read and can be deleted.)
+
+**Environment** (Settings → Environments): `production` needs **you as a
+required reviewer**. That is what makes production wait for an approval, and
+the production deploy refuses to run without it rather than ship unreviewed.
+Staging's secret, `STAGING_DATABASE_URL_MIGRATIONS`, is in `docs/staging.md`.
 
 ## The workflows
 
 | File | Trigger | Does |
 |---|---|---|
 | `ci.yml` | every push and PR | Go build/vet/test/gofmt, web test + build, Docker build without pushing |
-| `deploy-api.yml` | main, on API/collector/Dockerfile paths | test → image → GHCR → migrate Supabase → Northflank → poll `/health` |
-| `deploy-web.yml` | main, on web/radar paths | test → build → `wrangler deploy` |
+| `deploy.yml` | main, on API, site, dashboard or radar paths | test → image + both bundles, once → staging → approval → production |
+| `deploy-to.yml` | called by `deploy.yml` | one environment: migrate → Northflank → wait for `/health` → both Workers → `smoke.py` |
 | `migrations.yml` | PRs touching migrations | apply every migration to an empty Postgres 17 on the runner, validate `atlas.sum` |
 
-Both deploy workflows also accept `workflow_dispatch`, which is how you roll
-back: re-run the deploy from the last good commit.
+`deploy.yml` also runs by hand (`workflow_dispatch`): on a branch it deploys
+to staging only. Rolling back is re-running an older run; see
+`docs/staging.md`. Until December 2026 the API, site and dashboard deployed
+from three separate workflows, straight to production, in no fixed order.
 
-### Order of operations on an API deploy
+### Order of operations on a deploy
 
 Migrations run **before** the new image rolls out, so the code that needs a
 column never starts before the column exists. That holds as long as migrations
@@ -358,8 +361,9 @@ first request pays a cold start. The Worker returns a JSON `api unreachable`
 body rather than a blank error so this is distinguishable from a crash.
 
 **Worker deploys but serves a stale bundle** — `wrangler deploy` uploads
-`dist/`, and `npm run build` must have run in the same job. `deploy-web.yml`
-does that; a manual deploy from a dirty tree may not have.
+`dist/`, and `npm run build` must have produced it. `deploy.yml` builds once
+and hands the same `dist/` to both environments; a manual deploy from a dirty
+tree may not have.
 
 ## Not covered yet
 
