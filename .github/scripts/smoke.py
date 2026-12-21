@@ -115,6 +115,22 @@ def fetch(url: str, headers: dict) -> tuple[int, str | None, str]:
     raise SystemExit(f"::error::{url} never answered: {last}")
 
 
+def page(url: str, headers: dict, wait: float = 120) -> tuple[int, str]:
+    """Status and gate for a page, waiting while it is not up yet. A Worker
+    deployed for the first time takes a minute or so before its workers.dev
+    address answers; until then Cloudflare says 404 (error code 1042). On
+    2026-12-21 the first staging deploy failed on exactly that, and the page
+    was serving by the time anyone looked."""
+    deadline = time.monotonic() + wait
+    while True:
+        status, location, _ = fetch(url, headers)
+        g = gate(status, location)
+        if g != BAD or time.monotonic() > deadline:
+            return status, g
+        print(f"{url} answered {status}; a new Worker can take a minute to be reachable, retrying")
+        time.sleep(10)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--sha", required=True)
@@ -140,10 +156,9 @@ def main() -> int:
 
     site, admin = args.site.rstrip("/"), args.admin.rstrip("/")
 
-    status, location, _ = fetch(site + "/", headers)
-    page = gate(status, location)
-    check(f"{site}/", f"answered {status}" if page == BAD else None)
-    if page == OPEN:
+    status, site_page = page(site + "/", headers)
+    check(f"{site}/", f"answered {status}" if site_page == BAD else None)
+    if site_page == OPEN:
         status, _, body = fetch(site + "/api/health", headers)
         check(f"{site}/api/health", health_problem(status, body, args.sha))
         status, _, body = fetch(site + "/data/index.json", headers)
@@ -151,10 +166,9 @@ def main() -> int:
     else:
         print(f"note: {site} is behind Access; checked the API directly instead")
 
-    status, location, _ = fetch(admin + "/", headers)
-    page = gate(status, location)
-    check(f"{admin}/", f"answered {status}" if page == BAD else None)
-    if page == OPEN:
+    status, admin_page = page(admin + "/", headers)
+    check(f"{admin}/", f"answered {status}" if admin_page == BAD else None)
+    if admin_page == OPEN:
         if not headers:
             # Before Access is set up the page is served to anyone. The API
             # still refuses them (checked next), so this is a reminder rather
