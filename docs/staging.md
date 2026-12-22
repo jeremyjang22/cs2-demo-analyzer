@@ -27,6 +27,7 @@ staging just ran, not a rebuild.
 | API (Northflank, project `cs2-demo-analyzer`) | service `api` | service `api-staging` |
 | Database (Supabase) | the production project | a second project |
 | Demo bucket (R2) | `cs2-demo-payloads` | `cs2-demo-payloads-staging` |
+| Demo worker (on the owner's PC) | task `cs2-demo-worker` | task `cs2-demo-worker-staging` |
 | Session key, Access apps | its own | its own |
 | GitHub environment | `production`, with a required reviewer | `staging`, none |
 
@@ -171,7 +172,15 @@ R2_BUCKET=cs2-demo-payloads-staging
 cd packages
 go run ./demo-catalog grant -env api/.env.staging you@example.com owner
 cd web && npm run upload-data -- --staging     # the samples; or name demos
-cd .. && go run ./demo-worker -env api/.env.staging -once   # process staging's uploads
+cd .. && go run ./demo-worker -env api/.env.staging -once   # process staging's uploads, once
+```
+
+To have staging uploads processed on their own, install staging's worker
+beside production's (docs/demo-worker.md), from the checkout the production
+worker is built from:
+
+```powershell
+.\scripts\worker\install-worker.ps1 -Environment staging -EnvFile <path>\packages\api\.env.staging
 ```
 
 `upload-data --staging` refuses to run if a database or R2 variable set in

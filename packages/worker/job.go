@@ -36,11 +36,8 @@ func jobLogKey(j *Job) string { return store.JobLogKey(j.ID, j.Attempt) }
 // is deleted only once everything else has worked, so a retry has it to
 // start from again.
 func (w *Worker) run(ctx context.Context, j *Job, log io.Writer, steps *steps) error {
-	dir := filepath.Join(w.Scratch, fmt.Sprintf("job-%d", j.ID))
-	if err := os.RemoveAll(dir); err != nil { // a crashed attempt's leftovers
-		return err
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	dir, err := jobDir(w.Scratch, j.ID)
+	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)

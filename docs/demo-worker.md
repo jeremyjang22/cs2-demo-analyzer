@@ -17,8 +17,32 @@ Start-ScheduledTask cs2-demo-worker
 
 It installs to `%LOCALAPPDATA%\cs2-demo-worker\` and reads its settings
 (`DATABASE_URL`, `R2_*`) from `packages\api\.env`, the pro catalogue and the
-radar files from the checkout it was installed from. Without the scheduled
-task, from a terminal:
+radar files from the checkout it was installed from.
+
+**Staging has a worker of its own**, installed beside production's, never in
+place of it:
+
+```powershell
+.\scripts\worker\install-worker.ps1 -Environment staging -EnvFile <path>\packages\api\.env.staging
+.\scripts\worker\install-worker.ps1 -Environment staging -Uninstall
+```
+
+It is a separate task (`cs2-demo-worker-staging`), folder
+(`%LOCALAPPDATA%\cs2-demo-worker-staging\`, logs included) and scratch, so
+either one installs, updates or uninstalls without touching the other. A
+worker serves exactly one database: without this one, staging uploads sit
+queued forever. The script refuses settings that share the other
+environment's database or bucket, or that lack any of the five variables,
+and refuses outright if `DATABASE_URL` or an `R2_*` is set in the Windows
+environment, since the worker reads that before its file - both workers
+would end up on one database.
+
+Each attempt at a job works in a fresh `job-<id>-<random>` folder, not
+`job-<id>`: production and staging both have a job 1, and a fixed name would
+let one worker clear the other's files mid-job. A starting worker deletes
+`job-*` folders over a day old, which only a crash leaves behind.
+
+Without the scheduled task, from a terminal:
 
 ```sh
 cd packages

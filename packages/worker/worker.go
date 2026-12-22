@@ -101,6 +101,11 @@ func (w *Worker) Run(ctx context.Context) error {
 	}
 	w.started = time.Now()
 	w.Log.Info("worker started", "name", w.Name, "version", w.Version)
+	if removed, err := sweepScratch(w.Scratch, w.started); err != nil {
+		w.Log.Warn("could not clear old job folders", "scratch", w.Scratch, "err", err)
+	} else if len(removed) > 0 {
+		w.Log.Info("cleared old job folders", "removed", removed)
+	}
 
 	beat, stopBeat := context.WithCancel(ctx)
 	defer stopBeat()

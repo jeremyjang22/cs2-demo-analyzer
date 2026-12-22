@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-Installs demo-worker on this PC, started at every login, or removes it.
+Installs demo-worker on this PC, started at every login, or removes it - for
+production, or with -Environment staging for staging alongside it.
 
 .DESCRIPTION
 Builds demo-worker from this checkout into %LOCALAPPDATA%\cs2-demo-worker and
@@ -17,26 +18,81 @@ picked up without reinstalling for everything but the code.
 It has no window. Its log is a file a day in
 %LOCALAPPDATA%\cs2-demo-worker\logs. See docs/demo-worker.md.
 
+-Environment staging installs a second, separate worker for the staging
+site: its own task (cs2-demo-worker-staging), folder, logs and scratch, with
+settings from packages\api\.env.staging. Each one installs, updates and
+uninstalls without touching the other. It refuses settings that point at the
+other environment's database or bucket, and database or R2 variables set in
+the Windows environment, which would override the file for both workers.
+
 .EXAMPLE
 .\scripts\worker\install-worker.ps1
 
 .EXAMPLE
 .\scripts\worker\install-worker.ps1 -Uninstall
+
+.EXAMPLE
+.\scripts\worker\install-worker.ps1 -Environment staging -EnvFile C:\path\to\packages\api\.env.staging
 #>
 param(
     # Remove the task and the installed binary. The logs are left.
     [switch]$Uninstall,
-    # The settings file, when it is not this checkout's packages\api\.env.
-    [string]$EnvFile = ""
+    # The settings file, when it is not this checkout's packages\api\.env
+    # (or .env.staging, for staging).
+    [string]$EnvFile = "",
+    # Which site's uploads this worker processes. Each has its own task.
+    [ValidateSet("production", "staging")]
+    [string]$Environment = "production"
 )
 
 $ErrorActionPreference = "Stop"
-$TaskName = "cs2-demo-worker"
-$Home_ = Join-Path $env:LOCALAPPDATA "cs2-demo-worker"
+# Production keeps the names it always had, so an existing install is
+# updated in place rather than joined by a second production worker.
+$Suffix = if ($Environment -eq "staging") { "-staging" } else { "" }
+$Other = if ($Environment -eq "staging") { "production" } else { "staging" }
+$OtherSuffix = if ($Other -eq "staging") { "-staging" } else { "" }
+$TaskName = "cs2-demo-worker$Suffix"
+$Home_ = Join-Path $env:LOCALAPPDATA "cs2-demo-worker$Suffix"
 $Exe = Join-Path $Home_ "demo-worker.exe"
 $Logs = Join-Path $Home_ "logs"
+# Its own scratch too. The worker no longer shares job folders across
+# databases, but a folder each makes a crashed run's leftovers easy to place.
+$Scratch = Join-Path ([IO.Path]::GetTempPath()) "cs2-demo-worker$Suffix"
 $Repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $Packages = Join-Path $Repo "packages"
+$DefaultEnv = @{
+    production = Join-Path $Packages "api\.env"
+    staging    = Join-Path $Packages "api\.env.staging"
+}
+$Watched = @("DATABASE_URL", "R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET")
+
+# KEY=value lines, as the worker's own envfile package reads them: comments
+# and blanks skipped, one layer of quotes taken off the value.
+function Read-Settings([string]$Path) {
+    $settings = @{}
+    foreach ($line in Get-Content -LiteralPath $Path) {
+        $line = $line.Trim()
+        if ($line -eq "" -or $line.StartsWith("#")) { continue }
+        $eq = $line.IndexOf("=")
+        if ($eq -lt 1) { continue }
+        $key = $line.Substring(0, $eq).Trim()
+        if ($key.StartsWith("export ")) { $key = $key.Substring(7).Trim() }
+        $value = $line.Substring($eq + 1).Trim()
+        if ($value.Length -ge 2 -and ($value[0] -eq '"' -or $value[0] -eq "'") -and $value[-1] -eq $value[0]) {
+            $value = $value.Substring(1, $value.Length - 2)
+        }
+        $settings[$key] = $value
+    }
+    $settings
+}
+
+# The settings file a task was installed with, from its -env argument.
+function Get-TaskEnvFile([string]$Name) {
+    $task = Get-ScheduledTask -TaskName $Name -ErrorAction SilentlyContinue
+    if (-not $task) { return $null }
+    if ($task.Actions[0].Arguments -match '-env "([^"]+)"') { return $Matches[1] }
+    $null
+}
 
 function Stop-Worker {
     $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
@@ -62,11 +118,41 @@ if ($Uninstall) {
     return
 }
 
-if ($EnvFile -eq "") { $EnvFile = Join-Path $Packages "api\.env" }
+if ($EnvFile -eq "") { $EnvFile = $DefaultEnv[$Environment] }
 if (-not (Test-Path $EnvFile)) {
-    throw "No settings file at $EnvFile. Copy packages\api\.env.example and fill in DATABASE_URL and R2_* (docs/uploads.md)."
+    throw "No settings file at $EnvFile. Copy packages\api\.env.example and fill in DATABASE_URL and R2_* (docs/uploads.md, docs/staging.md)."
 }
 $EnvFile = (Resolve-Path $EnvFile).Path
+
+# A worker reads the environment before its file. Set in Windows, any of
+# these would quietly point both workers at the same database.
+foreach ($key in $Watched) {
+    foreach ($scope in "User", "Machine") {
+        if ([Environment]::GetEnvironmentVariable($key, $scope)) {
+            throw "$key is set in your $scope environment variables, which would override $EnvFile for every worker. Remove it there (System Properties > Environment Variables) and run this again."
+        }
+    }
+}
+
+$mine = Read-Settings $EnvFile
+foreach ($key in $Watched) {
+    if (-not $mine[$key]) { throw "$EnvFile has no $key (docs/uploads.md)." }
+}
+# The other environment's settings: what its installed task reads, and this
+# checkout's file for it. Sharing a database or a bucket with it would let
+# this worker process - and publish - the other site's uploads.
+$otherFiles = @(Get-TaskEnvFile "cs2-demo-worker$OtherSuffix"; $DefaultEnv[$Other]) |
+    Where-Object { $_ -and (Test-Path $_) } |
+    ForEach-Object { (Resolve-Path $_).Path } | Select-Object -Unique
+foreach ($file in $otherFiles) {
+    if ($file -eq $EnvFile) { throw "$EnvFile is the $Other worker's settings file; the $Environment worker needs its own." }
+    $theirs = Read-Settings $file
+    foreach ($key in "DATABASE_URL", "R2_BUCKET") {
+        if ($theirs[$key] -and $theirs[$key] -eq $mine[$key]) {
+            throw "$EnvFile has the same $key as $file, the $Other settings. The $Environment worker must not touch $Other's data."
+        }
+    }
+}
 foreach ($need in @("web\src\pros.json", "..\assets\radar")) {
     if (-not (Test-Path (Join-Path $Packages $need))) { throw "Missing $need under $Packages" }
 }
@@ -97,6 +183,7 @@ $arguments = @(
     "-env", "`"$EnvFile`"",
     "-pros", "`"$(Join-Path $Packages 'web\src\pros.json')`"",
     "-radar", "`"$(Join-Path $Repo 'assets\radar')`"",
+    "-scratch", "`"$Scratch`"",
     "-log-dir", "`"$Logs`""
 ) -join " "
 $action = New-ScheduledTaskAction -Execute $Exe -Argument $arguments -WorkingDirectory $Packages
@@ -112,11 +199,13 @@ $settings = New-ScheduledTaskSettingsSet `
 $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
 
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings `
-    -Principal $principal -Description "Processes demos uploaded to the site (cs2-demo-analyzer, docs/demo-worker.md)" -Force | Out-Null
+    -Principal $principal -Description "Processes demos uploaded to the $Environment site (cs2-demo-analyzer, docs/demo-worker.md)" -Force | Out-Null
 Start-ScheduledTask -TaskName $TaskName
 
 Start-Sleep -Seconds 3
 $state = (Get-ScheduledTask -TaskName $TaskName).State
-Write-Host "Installed $Exe and started it ($state); it starts again at every login."
+$flag = if ($Environment -eq "staging") { " -Environment staging" } else { "" }
+Write-Host "Installed the $Environment worker, $Exe, and started it ($state); it starts again at every login."
+Write-Host "Settings: $EnvFile"
 Write-Host "Logs: $Logs"
-Write-Host "Stop:  Stop-ScheduledTask $TaskName    Remove: .\scripts\worker\install-worker.ps1 -Uninstall"
+Write-Host "Stop:  Stop-ScheduledTask $TaskName    Remove: .\scripts\worker\install-worker.ps1$flag -Uninstall"
