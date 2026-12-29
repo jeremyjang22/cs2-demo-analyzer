@@ -33,6 +33,33 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# The sequence numbers of a job whose video was not written at or after
+# $Since. CS Demo Manager writes each sequence as
+# sequence-<n>-tick-<start>-to-<end>.<container> in outputFolderPath, or, with
+# concatenateSequences, the whole job as one <outputFileName>.<container>.
+# Since 3.21 it puts each run in a new random subfolder of outputFolderPath,
+# hence -Recurse; the time filter keeps an earlier run's files from counting.
+function Get-MissingClips {
+    param($Config, [datetime]$Since)
+    $folder = $Config.outputFolderPath
+    $ext = $Config.ffmpegSettings.videoContainer
+    if (-not $ext) { $ext = "mp4" }
+    $fresh = @()
+    if (Test-Path -LiteralPath $folder) {
+        $fresh = @(Get-ChildItem -LiteralPath $folder -File -Recurse -Filter "*.$ext" |
+            Where-Object { $_.LastWriteTime -ge $Since -and $_.Length -gt 0 })
+    }
+    if ($Config.concatenateSequences) {
+        if ($fresh | Where-Object { $_.BaseName -eq $Config.outputFileName }) { return @() }
+        return @($Config.sequences | ForEach-Object { $_.number })
+    }
+    $written = @($fresh | ForEach-Object {
+        if ($_.BaseName -match '^sequence-(\d+)-tick-') { [int]$Matches[1] }
+    })
+    return @($Config.sequences | Where-Object { $written -notcontains [int]$_.number } |
+        ForEach-Object { $_.number })
+}
+
 if (-not (Get-Command $Csdm -ErrorAction SilentlyContinue)) {
     throw "CS Demo Manager's CLI ($Csdm) was not found. Install CS Demo Manager, or pass -Csdm with the full path to csdm.exe."
 }
@@ -71,7 +98,14 @@ foreach ($cfg in $configs) {
     $started = Get-Date
     & $Csdm video --config-file $cfg.FullName
     $took = [int]((Get-Date) - $started).TotalSeconds
-    $result = if ($LASTEXITCODE -eq 0) { "recorded in ${took}s" } else { "video failed ($LASTEXITCODE)" }
+    # The exit code alone is not evidence: when CS2 crashes, csdm prints
+    # "Game error" and csdm.cmd still exits 0 (akiver/cs-demo-manager#1516),
+    # which once reported a run with no videos as "recorded in 109s". So a
+    # clip counts only if its file was written during this run.
+    $missing = @(Get-MissingClips -Config $config -Since $started)
+    $result = if ($LASTEXITCODE -ne 0) { "video failed ($LASTEXITCODE)" }
+        elseif ($missing.Count -gt 0) { "$($count - $missing.Count) of $count written; missing sequence(s) $($missing -join ', ')" }
+        else { "recorded in ${took}s" }
     $results += [pscustomobject]@{ Demo = $cfg.BaseName; Clips = $count; Result = $result }
 }
 
