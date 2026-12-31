@@ -74,11 +74,11 @@ func TestKeyMasksReadsRecordedButtonsOneTickLate(t *testing.T) {
 
 func TestKeySpans(t *testing.T) {
 	m := map[int32]uint16{
-		100: keyFire,                    // one tick: stretched to be seen
+		100: keyLeft,                    // one tick: stretched to be seen
 		110: keyW, 111: keyW, 113: keyW, // a one-tick gap is not a release
 	}
 	got := keySpans(m, 100, 200, 64)
-	if f := got["fire"]; len(f) != 1 || f[0] != [2]float64{0, 0.08} {
+	if f := got["left"]; len(f) != 1 || f[0] != [2]float64{0, 0.08} {
 		t.Fatalf("fire = %v", f)
 	}
 	if w := got["w"]; len(w) != 1 || w[0][0] != round3(10.0/64) || w[0][1] != round3(14.0/64) {

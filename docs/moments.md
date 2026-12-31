@@ -143,8 +143,8 @@ utility row is keyed by the grenade entity, the trajectory by the projectile;
 they are the same entity, but entity ids are reused within a demo, so only the
 parse that saw both can join them reliably. The change: carry the trajectory's
 `projectile_id` onto the utility row (a new column at the end of
-`utility.csv`, schema 1.6 → 1.7, additive). Matching afterwards by thrower,
-kind and nearest landing spot is a fallback for CSV folders written before 1.7.
+`utility.csv`, schema 1.7 → 1.8, additive). Matching afterwards by thrower,
+kind and nearest landing spot is a fallback for CSV folders written before 1.8.
 
 **Technique is inferred, not measured.** No demo field says "jump-throw". It
 is read from the tick rows:
@@ -157,7 +157,11 @@ is read from the tick rows:
 | left / right / both click | which attack buttons were held before release |
 
 `Buttons` is one tick behind its row (the column's own comment in
-`collector/tick.go`), so the reading takes the row after the release tick. The
+`collector/tick.go`), so the reading takes the row after the release tick.
+The buttons come from `PlayerTick.HeldButtons()`, which on a FACEIT demo is the
+decoded user commands (schema 1.7): across the six m0NESY demos all 2,010
+grenade throws have a known click - 1,815 left, 160 right, 35 both - where
+before 1.7 not one did. The
 thresholds are guesses until checked against throws whose technique is known
 (Validation). The column is documented as inferred, as `kits.csv` is.
 
@@ -314,8 +318,13 @@ optional is drawn by the page instead, so it can be switched off: the
 whole-map radar of all ten players (off by default; the HUD radar is
 preferred) and the player's keys.
 
-**The keys are inferred on FACEIT demos.** Those record no buttons, so the
-POV page (`moments-poc -pov`, `keys.go`) works them out. W/A/S/D: undo one
+**The keys are recorded, on FACEIT demos too.** FACEIT demos leave the pawn's
+button mask empty, but every demo carries each client's user commands, and
+since schema 1.7 the collector decodes them (`cmd_buttons`,
+`round-collector-schema.md`). Every POV clip shows real keys, and the mouse
+buttons are shown as Left and Right, not Fire and Scope: with real buttons,
+right click is whatever the weapon does with it. A FACEIT folder parsed
+before 1.7 has no keys, and the page falls back to working them out. W/A/S/D: undo one
 tick of ground friction (`sv_friction` 5.2, `sv_stopspeed` 80) from the
 previous velocity; what is left is what the keys added, turned into the
 player's view, and a key is held when it exceeds 4 u/s. Checked against the
@@ -323,8 +332,10 @@ real buttons of two demos that recorded them: all four keys exactly right on
 93.8% (nukepug) and 92.4% (05-11 Mirage) of ground ticks, best two ticks
 before the movement shows it. In the air the movement says nothing, so the
 keys are shown as unknown. Crouch, walk and scope are the player's state,
-jump is leaving the ground upwards, fire is a shot event. A demo that did
-record buttons shows them as recorded.
+jump is leaving the ground upwards, left click is a shot event. The decoded
+keys confirm the fallback: on the six m0NESY demos the worked-out W/A/S/D
+match them on 92-94% of ground ticks, steady from the first half of a match to
+the second.
 
 ## Access
 

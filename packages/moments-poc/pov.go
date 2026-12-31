@@ -351,7 +351,7 @@ video { width:100%; background:#000; border-radius:6px; display:block; aspect-ra
   <div class="stage"><video id="vid" controls preload="metadata"></video><canvas id="radar"></canvas>
    <div id="keys"><div class="grid" id="kWASD"><div></div><div class="k" data-k="w">W</div><div></div><div class="k" data-k="a">A</div><div class="k" data-k="s">S</div><div class="k" data-k="d">D</div></div>
     <div class="mods"><div class="k" data-k="walk">Walk</div><div class="k" data-k="crouch">Crouch</div><div class="k" data-k="jump">Jump</div></div>
-    <div class="mouse"><div class="k" data-k="fire">Fire</div><div class="k" data-k="scope">Scope</div></div>
+    <div class="mouse"><div class="k" data-k="left" title="left mouse: fire, throw">Left</div><div class="k" data-k="right" title="right mouse: scope, knife stab, silencer, underhand throw">Right</div></div>
     <div class="src" id="kSrc"></div></div></div>
   <div class="overlayctl" id="overlayCtl"><span>Overlay</span></div>
   <div class="now" id="now"><span class="muted">Pick a round below, or Play filtered.</span></div>

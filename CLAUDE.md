@@ -356,7 +356,7 @@ statistic, compare it to a number you already know.
 - **Comments explain why, not what.** The code says what it does. Comments
   exist for the decision behind it, especially where the obvious approach was
   tried and failed. Most comments here name a specific failure.
-- **Schema changes are additive.** Currently `1.6`, recorded in every
+- **Schema changes are additive.** Currently `1.7`, recorded in every
   `manifest.json`. Appending a column bumps the minor and old readers keep
   working; changing what an existing column means is a major bump. If a change alters the *meaning* of an
   existing value rather than adding a new one, say so loudly in the docs.

@@ -379,15 +379,17 @@ func technique(p collector.PlayerTick) string {
 
 // click is INFERRED: a grenade leaves the hand when the attack button is let
 // go, so the throw is read from the last half-second before release - which
-// attack buttons were held on the last row that held any. Buttons is one row
-// behind its tick (collector/tick.go), which a half-second window absorbs.
+// attack buttons were held on the last row that held any. The buttons are one
+// row behind their tick (collector/tick.go), which a half-second window
+// absorbs. On a FACEIT demo they come from the user commands (HeldButtons);
+// a CSV folder parsed before schema 1.7 has none, and click is "" there.
 func click(rows []collector.PlayerTick, release int, tickRate float64) string {
 	if release < 0 {
 		return ""
 	}
 	window := int(tickRate / 2)
 	for i := release; i >= 0 && i >= release-window; i-- {
-		btn := common.ButtonBitMask(rows[i].Buttons)
+		btn := common.ButtonBitMask(rows[i].HeldButtons())
 		l, r := btn&common.ButtonAttack != 0, btn&common.ButtonAttack2 != 0
 		switch {
 		case l && r:

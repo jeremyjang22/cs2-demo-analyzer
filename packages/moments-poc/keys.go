@@ -16,8 +16,8 @@ const (
 	keyCrouch
 	keyWalk
 	keyJump
-	keyFire
-	keyScope
+	keyLeft
+	keyRight
 	// keyAir marks a tick where W/A/S/D could not be inferred: in the air the
 	// player barely changes their own velocity, so the movement says nothing.
 	keyAir
@@ -28,7 +28,7 @@ var keyNames = []struct {
 	name string
 }{
 	{keyW, "w"}, {keyA, "a"}, {keyS, "s"}, {keyD, "d"}, {keyCrouch, "crouch"}, {keyWalk, "walk"},
-	{keyJump, "jump"}, {keyFire, "fire"}, {keyScope, "scope"}, {keyAir, "air"},
+	{keyJump, "jump"}, {keyLeft, "left"}, {keyRight, "right"}, {keyAir, "air"},
 }
 
 // The CS2 ground movement the inference undoes: each tick friction takes
@@ -50,15 +50,17 @@ const (
 )
 
 // keyMasks is each tick's keys for one player's rows (sorted by tick,
-// alive only). Demos recorded by a player's own client carry the real
-// buttons; FACEIT's carry none, and then the keys are worked out:
+// alive only). Every demo parsed at schema 1.7 or later carries the real
+// buttons - FACEIT's in the user commands, client-recorded ones in the pawn
+// too (collector.PlayerTick.HeldButtons). A folder parsed earlier from a
+// FACEIT demo has none, and then the keys are worked out:
 // W/A/S/D from the velocity the player added beyond friction, turned into
 // their view; crouch, walk and scope are the player's state, which is what
 // those keys produce; jump is leaving the ground going up; fire is a shot.
 func keyMasks(rows []collector.PlayerTick, shots []int32, rate float64) (map[int32]uint16, bool) {
 	recorded := false
 	for _, r := range rows {
-		if r.Buttons != 0 {
+		if r.HeldButtons() != 0 {
 			recorded = true
 			break
 		}
@@ -68,9 +70,9 @@ func keyMasks(rows []collector.PlayerTick, shots []int32, rate float64) (map[int
 		// Buttons is the previous command's mask, so tick i's keys are the
 		// next row's (as clip-overlay reads them).
 		for i := range rows {
-			b := rows[i].Buttons
+			b := rows[i].HeldButtons()
 			if i+1 < len(rows) && rows[i+1].Tick == rows[i].Tick+1 {
-				b = rows[i+1].Buttons
+				b = rows[i+1].HeldButtons()
 			}
 			m[rows[i].Tick] = buttonKeys(common.ButtonBitMask(b))
 		}
@@ -86,7 +88,7 @@ func keyMasks(rows []collector.PlayerTick, shots []int32, rate float64) (map[int
 			k |= keyWalk
 		}
 		if r.IsScoped {
-			k |= keyScope
+			k |= keyRight
 		}
 		if r.IsAirborne {
 			k |= keyAir
@@ -102,7 +104,7 @@ func keyMasks(rows []collector.PlayerTick, shots []int32, rate float64) (map[int
 		m[r.Tick-inferLag] |= moveKeys(float64(p.VelX), float64(p.VelY), float64(r.VelX), float64(r.VelY), float64(r.Yaw), dt)
 	}
 	for _, t := range shots {
-		m[t] |= keyFire
+		m[t] |= keyLeft
 	}
 	return m, false
 }
@@ -139,7 +141,7 @@ func buttonKeys(b common.ButtonBitMask) uint16 {
 	}{
 		{common.ButtonForward, keyW}, {common.ButtonMoveLeft, keyA}, {common.ButtonBack, keyS}, {common.ButtonMoveRight, keyD},
 		{common.ButtonDuck, keyCrouch}, {common.ButtonSpeed, keyWalk}, {common.ButtonJump, keyJump},
-		{common.ButtonAttack, keyFire}, {common.ButtonAttack2, keyScope},
+		{common.ButtonAttack, keyLeft}, {common.ButtonAttack2, keyRight},
 	} {
 		if b&x.b != 0 {
 			k |= x.k
@@ -165,7 +167,7 @@ func keySpans(m map[int32]uint16, start, end int32, rate float64) map[string][][
 			}
 			if !down && on >= 0 {
 				a, b := float64(on-start)/rate, float64(t-start)/rate
-				if kn.bit == keyFire || kn.bit == keyJump {
+				if kn.bit == keyLeft || kn.bit == keyJump {
 					b = math.Max(b, a+minPress)
 				}
 				// a gap of a tick or two is the inference flickering, not a release
