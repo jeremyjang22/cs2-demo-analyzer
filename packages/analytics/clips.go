@@ -22,10 +22,14 @@ const (
 	ClipMultiKill = "multikill" // the player killed MinMulti or more in one round
 	ClipClutch    = "clutch"    // the player was last alive against at least one enemy
 	ClipRound     = "round"     // the player's whole round, freeze end to round end
+	// ClipPOV is the player's round as a POV video shows it: freeze end until
+	// they die, or to round end if they live. One per round played, joined
+	// in order it is the whole match from their eyes.
+	ClipPOV = "pov"
 )
 
 // ClipKinds is every kind, in the order the flag help lists them.
-var ClipKinds = []string{ClipOpening, ClipMultiKill, ClipClutch, ClipRound}
+var ClipKinds = []string{ClipOpening, ClipMultiKill, ClipClutch, ClipRound, ClipPOV}
 
 // ClipOptions chooses which moments become clips and how much is kept around
 // them.
@@ -203,6 +207,40 @@ func Clips(m *Match, opt ClipOptions) []Clip {
 		}
 	}
 
+	if want(ClipPOV) {
+		for _, rd := range m.Rounds {
+			if _, decided := sideIndex(rd.Meta.Winner); !decided {
+				continue
+			}
+			deaths := realDeaths(rd.Kills)
+			for _, p := range rd.Meta.Players {
+				if _, ok := sideIndex(p.Team); !ok || !follow(p.SteamID) {
+					continue
+				}
+				// The cut comes at the death, After seconds on so the
+				// viewer sees what killed them; a survivor plays to the
+				// round's end, saving or hunting included.
+				to, label := rd.Meta.EndTick, "survived"
+				var events []int32
+				for _, k := range deaths {
+					if k.KillerSteamID == p.SteamID && enemyKill(k) {
+						events = append(events, k.Tick)
+					}
+					if k.VictimSteamID == p.SteamID && k.Tick >= rd.Meta.FreezeEndTick {
+						to = k.Tick
+						label = fmt.Sprintf("died at %s", clock(k.Tick-rd.Meta.FreezeEndTick, rate))
+						if k.KillerSteamID != 0 && k.KillerSteamID != p.SteamID {
+							label += fmt.Sprintf(" to %s (%s)", name(k.KillerSteamID), k.Weapon)
+						}
+						events = append(events, k.Tick)
+					}
+				}
+				// No lead-in, as for ClipRound: before freeze end is the buy.
+				add(rd.Meta.Number, ClipPOV, p.SteamID, rd.Meta.FreezeEndTick+before, to, events, label)
+			}
+		}
+	}
+
 	slices.SortStableFunc(out, func(a, b Clip) int {
 		return cmp.Or(cmp.Compare(a.StartTick, b.StartTick), cmp.Compare(a.SteamID, b.SteamID))
 	})
@@ -218,6 +256,12 @@ func Clips(m *Match, opt ClipOptions) []Clip {
 		}
 	}
 	return out
+}
+
+// clock writes ticks as m:ss.
+func clock(ticks int32, rate float64) string {
+	s := int(float64(ticks)/rate + 0.5)
+	return fmt.Sprintf("%d:%02d", s/60, s%60)
 }
 
 // mergeClips joins clips of the same player in the same round whose ranges

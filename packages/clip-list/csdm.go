@@ -57,7 +57,17 @@ type csdmSequence struct {
 	PlayerVoicesEnabled  bool         `json:"playerVoicesEnabled"`
 	RecordAudio          bool         `json:"recordAudio"`
 	DeathNoticesDuration int          `json:"deathNoticesDuration"`
+	// Cfg is console commands, one per line, run before the sequence records.
+	Cfg string `json:"cfg,omitempty"`
 }
+
+// sequenceCfg hides CS Demo Manager's own voice indicator: its CS2 plugin
+// (from the Dec 2026 builds) draws a "who is talking" box at the left middle
+// of the screen, on by default in csgo/cfg/csdm_settings.json. Voices are
+// muted in the recording (playerVoicesEnabled false), so it only covers the
+// picture. It is the plugin's box, not CS2's: ten CS2 voice and HUD settings,
+// cl_drawhud 0 among them, left it in place.
+const sequenceCfg = "csdm_voice_indicator 0"
 
 type csdmCamera struct {
 	Tick          int32  `json:"tick"`
@@ -128,6 +138,7 @@ func writeCSDM(clips []analytics.Clip, opt csdmOptions) error {
 				PlayersOptions: []struct{}{}, Cameras: []struct{}{},
 				PlayerCameras: cameras(c),
 				RecordAudio:   true, DeathNoticesDuration: 5,
+				Cfg: sequenceCfg,
 			})
 		}
 		raw, err := json.MarshalIndent(cfg, "", "  ")
