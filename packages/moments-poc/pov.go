@@ -292,6 +292,8 @@ svg { width:100%; height:auto; display:block; border-radius:4px; }
 .heatkey i { display:inline-block; width:90px; height:8px; border-radius:4px; background:linear-gradient(90deg, rgba(255,140,20,.12), rgba(255,160,40,.6), rgba(255,236,190,.95)); }
 #map .r.dim { opacity:.18; }
 #map .r.hi .route { opacity:1; }
+#map .r.hi.ph .route { opacity:.3; }   /* the playhead draws this one */
+#playhead { pointer-events:none; } #playhead polyline, #playhead line { fill:none; stroke-linejoin:round; stroke-linecap:round; }
 #mapNote { min-height:20px; margin-top:6px; }
 table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums; font-size:13px; }
 th, td { text-align:right; padding:4px 6px; border-bottom:1px solid var(--line); }
@@ -349,7 +351,7 @@ video { width:100%; background:#000; border-radius:6px; display:block; aspect-ra
  <section class="card">
   <h2>Paths <span class="muted small">- click a spawn · scroll to zoom · drag to pan · double-click resets</span></h2>
   <div class="mapctl" id="mapCtl"></div>
-  <svg id="map" viewBox="0 0 {{.Radar.W}} {{.Radar.H}}"><defs><clipPath id="clipU"><rect id="clipURect"/></clipPath><clipPath id="clipL"><rect id="clipLRect"/></clipPath></defs><image id="upperImg" href="{{.Radar.DataURI}}" width="{{.Radar.W}}" height="{{.Radar.H}}" opacity=".6"/>{{if .Radar.HasLower}}<image id="lowerImg" href="{{.Radar.Lower}}" width="{{.Radar.W}}" height="{{.Radar.H}}" opacity=".6"/>{{end}}<g id="heat"></g><g id="paths"></g><g id="spawnDots"></g><g id="floorLabels"></g></svg>
+  <svg id="map" viewBox="0 0 {{.Radar.W}} {{.Radar.H}}"><defs><clipPath id="clipU"><rect id="clipURect"/></clipPath><clipPath id="clipL"><rect id="clipLRect"/></clipPath></defs><image id="upperImg" href="{{.Radar.DataURI}}" width="{{.Radar.W}}" height="{{.Radar.H}}" opacity=".6"/>{{if .Radar.HasLower}}<image id="lowerImg" href="{{.Radar.Lower}}" width="{{.Radar.W}}" height="{{.Radar.H}}" opacity=".6"/>{{end}}<g id="heat"></g><g id="paths"></g><g id="spawnDots"></g><g id="playhead"></g><g id="floorLabels"></g></svg>
   <div class="small muted" id="mapNote"></div>
  </section>
  <section class="card" style="margin-top:16px">
@@ -704,7 +706,9 @@ function drawMap(per) {
    if (l!==was) { run = []; runs.push(run); was = l; }
    run.push((P[i]/10).toFixed(1)+","+floorY(P[i+1]/10, l).toFixed(1));
   }
-  const g = el("g", {class:"r"+(focus ? (r.key===focus?" hi":" dim") : "")});
+  // the round playing has its route drawn by drawPlayhead, bright as far as
+  // the video has got, so its own line steps back
+  const g = el("g", {class:"r"+(focus ? (r.key===focus?" hi":" dim") : "")+(r.key===playingKey && track ? " ph" : "")});
   // solid when the round was recorded and plays on click, dashed when not
   for (const pts of runs) {
    const line = {class:"route", points:pts.join(" "), stroke:c, "stroke-width":u*0.7, opacity:.75};
@@ -751,6 +755,7 @@ function drawMap(per) {
  if (heatOn) note.textContent = heatNote;
  else if (!hoverKey) note.textContent = !F.spawn.size ? "Click a spawn to see the routes he took from it." :
   routes.length+" route(s) from "+[...F.spawn].join(", ")+" - solid: recorded, click to play; dashed: no clip. Red X: where he died, ring: alive at round end, white dot: an enemy he killed. Point at a route for the round.";
+ drawPlayhead();   // its sizes follow the zoom too
 }
 function fmt(s){ s=Math.round(s); return Math.floor(s/60)+":"+String(s%60).padStart(2,"0"); }
 const vid = document.getElementById("vid");
@@ -789,7 +794,9 @@ for (const [k,label,title] of [["keys","Keys","the keys he is pressing: from the
  ctl.appendChild(b);
 }
 const COL = {T:"#e8a93a", CT:"#5fa8ef"};
-let track = null;
+// var, not let: drawMap draws the playhead from the first render, which runs
+// above this line, and a let read there would throw
+var track = null;
 function setTrack(r){ track = r && D.tracks ? D.tracks[r.key] : null; draw(); drawKeys(); if (typeof showPos === "function") showPos(); }
 function lerpAng(a,b,f){ let d=((b-a+540)%360)-180; return a+d*f; }
 function draw() {
@@ -851,6 +858,44 @@ function draw() {
  }
  if (TWO) { cx.fillStyle = "rgba(255,255,255,.25)"; cx.fillRect(PW-1, 0, 2, H); }
 }
+// ---- the paths map follows the video: the clip's route, the part played so
+// far bright, and him where the video is, facing where he faces ----
+// Drawn from the clip's track (8 Hz, the overlay radar's), not the route's
+// 4 Hz path, so the dot moves as smoothly as the radar does, and drawn
+// whether or not a spawn is picked: the round playing is always on the map.
+function drawPlayhead() {
+ const g = document.getElementById("playhead"); g.innerHTML = "";
+ const T = track; if (!T || !vid.src) return;
+ const j = T.players.findIndex(p=>p.self); if (j<0) return;
+ const k = 4*j, u = cur[2]*ASP/300, c = COL[T.players[j].side]||"#aaa", F = T.frames, last = F.length-1;
+ const fi = Math.max(0, vid.currentTime*T.rate/T.step), i0 = Math.min(Math.floor(fi), last), i1 = Math.min(i0+1, last), fr = fi-Math.floor(fi);
+ const alive = i=>(F[i][k+3]&1)===1 && (F[i][k]!==0 || F[i][k+1]!==0), low = i=>(F[i][k+3]&2)!==0;
+ const xy = (i,f=0,n=i)=>(F[i][k]+(F[n][k]-F[i][k])*f)/10+","+floorY((F[i][k+1]+(F[n][k+1]-F[i][k+1])*f)/10, low(i)).toFixed(1);
+ // runs of frames on one floor while alive; a frozen corpse is not a route
+ const runs = []; let run = null;
+ for (let i=0;i<=last;i++) {
+  if (!alive(i)) { run = null; continue; }
+  if (!run || low(i)!==low(run[run.length-1])) { run = []; runs.push(run); }
+  run.push(i);
+ }
+ const moving = alive(i0) && alive(i1) && low(i0)===low(i1), f = moving ? fr : 0;
+ for (const r of runs) {
+  g.appendChild(el("polyline", {points:r.map(i=>xy(i)).join(" "), stroke:"#fff", "stroke-width":u*0.45, opacity:.35}));
+  const done = r.filter(i=>i<=i0).map(i=>xy(i));
+  if (r.includes(i0) && f) done.push(xy(i0,f,i1));
+  if (done.length>1) {   // outlined, to stand off routes and floors of the same colour
+   g.appendChild(el("polyline", {points:done.join(" "), stroke:"#111", "stroke-width":u*2, opacity:.8}));
+   g.appendChild(el("polyline", {points:done.join(" "), stroke:c, "stroke-width":u*1.1}));
+  }
+ }
+ if (!alive(i0)) return;   // dead: the route's red X already says where
+ const [x,y] = xy(i0,f,i1).split(",").map(Number);
+ const a = -lerpAng(F[i0][k+2], F[i1][k+2], f)*Math.PI/180, R = u*14;   // world yaw is counter-clockwise; the map's y points down
+ // his field of view, roughly the 90 degrees on screen, then the dot
+ g.appendChild(el("path", {d:"M"+x+" "+y+"L"+(x+R*Math.cos(a-Math.PI/4))+" "+(y+R*Math.sin(a-Math.PI/4))+"A"+R+" "+R+" 0 0 1 "+(x+R*Math.cos(a+Math.PI/4))+" "+(y+R*Math.sin(a+Math.PI/4))+"Z", fill:"rgba(255,255,255,.28)", stroke:"none"}));
+ g.appendChild(el("line", {x1:x, y1:y, x2:x+Math.cos(a)*u*5.5, y2:y+Math.sin(a)*u*5.5, stroke:"#fff", "stroke-width":u*0.7}));
+ g.appendChild(el("circle", {cx:x, cy:y, r:u*2.3, fill:c, stroke:"#fff", "stroke-width":u*0.7}));
+}
 // ---- keys: spans of video seconds per key, lit while the video is inside one ----
 const keysEl = document.getElementById("keys"), keyEls = [...keysEl.querySelectorAll(".k")], wasd = document.getElementById("kWASD");
 const down = (k,t)=>(track.keys[k]||[]).some(([a,b])=>t>=a && t<b);
@@ -904,6 +949,7 @@ document.getElementById("frameBack").onclick = ()=>stepFrame(-1);
 document.getElementById("frameFwd").onclick = ()=>stepFrame(1);
 // showPos: where the video is, in clip time and in the demo's own ticks.
 function showPos() {
+ drawPlayhead();   // showPos runs on every frame played, seek and step, so the map follows
  const el = document.getElementById("pos");
  if (!track || !vid.src) { el.textContent = ""; return; }
  const t = vid.currentTime, tick = track.start + Math.round(t*track.rate);
