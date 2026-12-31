@@ -1,0 +1,802 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"html/template"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/jeremyjang22/cs2-demo-analyzer/packages/analytics"
+	"github.com/jeremyjang22/cs2-demo-analyzer/packages/moments"
+)
+
+// povRow is one round instance as the page needs it.
+type povRow struct {
+	Demo         string   `json:"demo"`
+	Short        string   `json:"short"`
+	Round        int32    `json:"round"`
+	Side         string   `json:"side"`
+	Spawn        string   `json:"spawn"`
+	TeamBuy      string   `json:"teamBuy"`
+	EnemyBuy     string   `json:"enemyBuy"`
+	Equip        int32    `json:"equip"`
+	Kills        int      `json:"kills"`
+	Headshots    int      `json:"hs"`
+	Weapons      []string `json:"weapons"`
+	Classes      []string `json:"classes"`
+	OpeningKill  bool     `json:"openingKill"`
+	OpeningDeath bool     `json:"openingDeath"`
+	Died         bool     `json:"died"`
+	DeathSeconds float32  `json:"deathSec"`
+	KilledBy     string   `json:"killedBy"`
+	DeathWeapon  string   `json:"deathWeapon"`
+	Saved        bool     `json:"saved"`
+	Won          bool     `json:"won"`
+	Tags         []string `json:"tags"`
+	Video        string   `json:"video"` // file URL; "" when not recorded
+	Key          string   `json:"key"`   // "<demo>/<round>", for the radar's track
+	Path         *povPath `json:"path,omitempty"`
+}
+
+type povSpawn struct {
+	Name string  `json:"name"`
+	Side string  `json:"side"`
+	X    float64 `json:"x"`
+	Y    float64 `json:"y"`
+}
+
+type povData struct {
+	Player, Map string
+	Radar       radarInfo
+	Demos       int
+	Recorded    int
+	JSON        template.JS
+}
+
+// povPage writes the round-instance browser for one player on one map:
+// every round they played in the demos given, labelled, filterable, and -
+// where clip-list's pov clips have been recorded - playable one after
+// another as a POV video of exactly the rounds the filters leave.
+func povPage(out, radarDir string, demos []*demo, mapName string, player uint64, clipsFile, videoDir string) error {
+	rd, err := readRadar(radarDir, mapName)
+	if err != nil {
+		return err
+	}
+	videos, err := povVideos(clipsFile, videoDir, player)
+	if err != nil {
+		return err
+	}
+	// Spawns are named from every player on the map, not only this one, so
+	// that the names cover every spawn point and agree between players.
+	var all []moments.Instance
+	names := map[uint64]string{}
+	n := 0
+	for _, d := range demos {
+		if d.Map != mapName {
+			continue
+		}
+		n++
+		for id, nm := range d.Names {
+			names[id] = nm
+		}
+		all = append(all, moments.Instances(d.Set, d.Name, d.Map)...)
+	}
+	if n == 0 {
+		return fmt.Errorf("no demo on %s", mapName)
+	}
+	moments.NameSpawns(all)
+
+	type acc struct {
+		x, y float64
+		n    int
+		side string
+	}
+	spawnAt := map[string]*acc{}
+	var rows []povRow
+	recorded := 0
+	for _, in := range all {
+		if in.Spawn != "" {
+			a := spawnAt[in.Spawn]
+			if a == nil {
+				a = &acc{side: in.Side}
+				spawnAt[in.Spawn] = a
+			}
+			x, y := rd.px(in.SpawnX, in.SpawnY)
+			a.x, a.y, a.n = a.x+x, a.y+y, a.n+1
+		}
+		if in.SteamID != player {
+			continue
+		}
+		classes := []string{} // never null in the page: every filter count reads it
+		for _, w := range in.Weapons {
+			if c := moments.WeaponClass(w); !contains(classes, c) {
+				classes = append(classes, c)
+			}
+		}
+		r := povRow{
+			Demo: in.Demo, Short: short(in.Demo), Round: in.Round, Side: in.Side, Spawn: in.Spawn,
+			TeamBuy: in.TeamBuy, EnemyBuy: in.EnemyBuy, Equip: in.Equip,
+			Kills: in.Kills, Headshots: in.Headshots, Weapons: in.Weapons, Classes: classes,
+			OpeningKill: in.OpeningKill, OpeningDeath: in.OpeningDeath,
+			Died: in.Died, DeathSeconds: in.DeathSeconds, DeathWeapon: in.DeathWeapon,
+			Saved: in.Saved, Won: in.Won, Tags: in.Tags(),
+			Video: videos[fmt.Sprintf("%s/%d", in.Demo, in.Round)].URL,
+			Key:   fmt.Sprintf("%s/%d", in.Demo, in.Round),
+		}
+		if in.KilledBy != 0 {
+			r.KilledBy = names[in.KilledBy]
+		}
+		if r.Video != "" {
+			recorded++
+		}
+		rows = append(rows, r)
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].Demo != rows[j].Demo {
+			return rows[i].Demo < rows[j].Demo
+		}
+		return rows[i].Round < rows[j].Round
+	})
+	var spawns []povSpawn
+	for name, a := range spawnAt {
+		spawns = append(spawns, povSpawn{Name: name, Side: a.side, X: a.x / float64(a.n), Y: a.y / float64(a.n)})
+	}
+	sort.Slice(spawns, func(i, j int) bool { return spawnLess(spawns[i].Name, spawns[j].Name) })
+
+	tracks, paths, err := povTracks(rd, demos, mapName, player, videos)
+	if err != nil {
+		return err
+	}
+	for i := range rows {
+		rows[i].Path = paths[rows[i].Key]
+	}
+	blob, err := json.Marshal(map[string]any{"rows": rows, "spawns": spawns, "tracks": tracks})
+	if err != nil {
+		return err
+	}
+	f, err := os.Create(out)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return povTmpl.Execute(f, povData{
+		Player: names[player], Map: mapName, Radar: rd, Demos: playedIn(rows), Recorded: recorded,
+		JSON: template.JS(strings.ReplaceAll(string(blob), "</", `<\/`)),
+	})
+}
+
+func playedIn(rows []povRow) int {
+	seen := map[string]bool{}
+	for _, r := range rows {
+		seen[r.Demo] = true
+	}
+	return len(seen)
+}
+
+// spawnLess orders T1 < T2 < T10 < CT1.
+func spawnLess(a, b string) bool {
+	sa, na := splitSpawn(a)
+	sb, nb := splitSpawn(b)
+	if sa != sb {
+		return sa > sb // T before CT
+	}
+	return na < nb
+}
+
+func splitSpawn(s string) (string, int) {
+	i := strings.IndexAny(s, "0123456789")
+	if i < 0 {
+		return s, 0
+	}
+	n, _ := strconv.Atoi(s[i:])
+	return s[:i], n
+}
+
+func contains(s []string, v string) bool {
+	for _, x := range s {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+// povVideos maps "<demo>/<round>" to the recorded pov clip of the player.
+// Video time 0 is the clip's start tick: CS Demo Manager's files run exactly
+// (end-start)/tickrate seconds, measured on all 22 of m0NESY's d4074bb7 clips.
+// CS Demo Manager writes sequence N of a job as
+// <videoDir>/<demo>/<run>/sequence-N-tick-*.mp4, a new <run> folder each time;
+// the newest file wins when a clip was recorded more than once.
+func povVideos(clipsFile, videoDir string, player uint64) (map[string]povClip, error) {
+	out := map[string]povClip{}
+	if clipsFile == "" || videoDir == "" {
+		return out, nil
+	}
+	raw, err := os.ReadFile(clipsFile)
+	if err != nil {
+		return nil, err
+	}
+	var list struct {
+		Clips []analytics.Clip `json:"clips"`
+	}
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, err
+	}
+	for _, c := range list.Clips {
+		if c.SteamID != strconv.FormatUint(player, 10) || !contains(c.Kinds, analytics.ClipPOV) {
+			continue
+		}
+		files, _ := filepath.Glob(filepath.Join(videoDir, c.Demo, "*", fmt.Sprintf("sequence-%d-tick-*.mp4", c.Sequence)))
+		var best string
+		var bestT int64
+		for _, f := range files {
+			if st, err := os.Stat(f); err == nil && st.Size() > 0 && st.ModTime().UnixNano() > bestT {
+				best, bestT = f, st.ModTime().UnixNano()
+			}
+		}
+		if best != "" {
+			u := url.URL{Scheme: "file", Path: "/" + filepath.ToSlash(best)}
+			out[fmt.Sprintf("%s/%d", c.Demo, c.Round)] = povClip{URL: u.String(), Start: c.StartTick, End: c.EndTick}
+		}
+	}
+	return out, nil
+}
+
+var povTmpl = template.Must(template.New("pov").Parse(`<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>{{.Player}} · round instances · {{.Map}}</title>
+<style>
+:root { --surface:#191919; --panel:#222; --text:#efefef; --muted:#9c9c9c; --a:#338ced; --line:#383838; --chip:#2c2c2c; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--surface); color:var(--text); font:14px/1.45 system-ui, sans-serif; }
+main { max-width:1500px; margin:0 auto; padding:20px 24px; }
+h1 { font-size:20px; margin:0 0 4px; } h2 { font-size:15px; margin:0 0 8px; }
+p.sub { color:var(--muted); margin:0 0 14px; }
+.filters { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px; align-items:center; }
+.dd { position:relative; }
+.ddbtn { background:var(--chip); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:4px 10px; font:inherit; font-size:12px; cursor:pointer; max-width:260px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ddbtn:hover { border-color:#666; } .ddbtn.on { border-color:var(--a); }
+.ddbtn:focus-visible { outline:2px solid var(--a); outline-offset:2px; }
+.ddbtn .ddl { color:var(--muted); margin-right:4px; }
+.ddpanel { position:absolute; top:calc(100% + 4px); left:0; z-index:10; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:6px; min-width:190px; max-height:340px; overflow:auto; box-shadow:0 6px 18px rgba(0,0,0,.5); }
+.ddpanel label { display:flex; gap:8px; align-items:center; padding:4px 6px; border-radius:4px; cursor:pointer; font-size:13px; }
+.ddpanel label:hover { background:#2c2c2c; }
+.ddpanel input { accent-color:var(--a); margin:0; }
+.ddpanel em { margin-left:auto; padding-left:12px; color:var(--muted); font-style:normal; font-variant-numeric:tabular-nums; font-size:12px; }
+.ddpanel label.none span, .ddpanel label.none em { opacity:.45; }
+.ddnote { color:var(--muted); font-size:11px; padding:2px 6px 4px; }
+button.chip { background:var(--chip); color:var(--text); border:1px solid var(--line); border-radius:14px; padding:3px 10px; font:inherit; font-size:12px; cursor:pointer; }
+button.chip:hover { border-color:#666; }
+button.chip.on { background:var(--a); border-color:var(--a); color:#fff; }
+button.chip:focus-visible { outline:2px solid var(--a); outline-offset:2px; }
+.layout { display:grid; grid-template-columns:minmax(440px,5fr) 7fr; gap:20px; align-items:start; }
+.card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:14px; }
+svg { width:100%; height:auto; display:block; border-radius:4px; }
+.spawn { cursor:pointer; }
+.spawn circle { stroke:#191919; }
+.spawn.on circle { stroke:#fff; }
+.spawn.dim { opacity:.35; }
+.spawn text { fill:var(--text); font-weight:600; paint-order:stroke; stroke:#191919; pointer-events:none; }
+#map { aspect-ratio:1; background:#111; cursor:zoom-in; touch-action:none; user-select:none; }
+#map.zoomed { cursor:grab; } #map.panning { cursor:grabbing; }
+#map .route { fill:none; stroke-linejoin:round; stroke-linecap:round; pointer-events:none; }
+#map .hit { fill:none; stroke:transparent; }
+#map .hit.play { cursor:pointer; }
+.mapctl { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin:0 0 8px; }
+.mapctl .sep { width:1px; height:18px; background:var(--line); margin:0 4px; }
+.heatkey { display:inline-flex; align-items:center; gap:6px; margin-left:auto; color:var(--muted); font-size:12px; }
+.heatkey i { display:inline-block; width:90px; height:8px; border-radius:4px; background:linear-gradient(90deg, rgba(255,140,20,.12), rgba(255,160,40,.6), rgba(255,236,190,.95)); }
+#map .r.dim { opacity:.18; }
+#map .r.hi .route { opacity:1; }
+#mapNote { min-height:20px; margin-top:6px; }
+table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums; font-size:13px; }
+th, td { text-align:right; padding:4px 6px; border-bottom:1px solid var(--line); }
+th:first-child, td:first-child { text-align:left; } th { color:var(--muted); font-weight:500; }
+tr.click { cursor:pointer; } tr.click:hover td { background:#2a2a2a; }
+.bar { display:inline-block; height:8px; border-radius:0 4px 4px 0; background:var(--a); vertical-align:middle; margin-right:6px; }
+video { width:100%; background:#000; border-radius:6px; display:block; aspect-ratio:16/9; }
+.stage { position:relative; container-type:inline-size; }
+/* the player's keys, lit while down; above the video's control bar */
+#keys { position:absolute; left:50%; bottom:13%; transform:translateX(-50%); display:none; pointer-events:none; gap:1.6cqw; align-items:flex-end; font-size:1.05cqw; }
+#keys.on { display:flex; }
+#keys .grid { display:grid; grid-template-columns:repeat(3,3.4cqw); grid-auto-rows:3.4cqw; gap:.35cqw; }
+#keys .k { display:grid; place-items:center; border-radius:.5cqw; background:rgba(15,15,15,.6); border:1px solid rgba(255,255,255,.28); color:#cfcfcf; font-weight:600; }
+#keys .k.down { background:#efefef; color:#111; border-color:#efefef; }
+#keys .grid.air .k:not(.down) { opacity:.35; }
+#keys .mods { display:grid; grid-template-columns:repeat(3,5.2cqw); grid-auto-rows:2.4cqw; gap:.35cqw; }
+#keys .mouse { display:grid; grid-template-columns:repeat(2,3.6cqw); grid-auto-rows:2.4cqw; gap:.35cqw; }
+#keys .src { position:absolute; left:0; right:0; top:100%; margin-top:.4cqw; text-align:center; color:#cfcfcf; font-size:.9cqw; text-shadow:0 0 3px #000; white-space:nowrap; }
+/* pointer-events none: the video's own controls stay usable underneath */
+#radar { position:absolute; left:12px; top:12px; width:27%; aspect-ratio:1; border-radius:6px; pointer-events:none; background:rgba(10,10,10,.55); display:none; }
+#radar.big { width:46%; }
+.overlayctl { display:flex; gap:6px; align-items:center; margin-top:8px; flex-wrap:wrap; }
+.overlayctl > span { color:var(--muted); font-size:12px; margin-right:2px; }
+.now { margin:8px 0 0; min-height:40px; }
+.now b { font-weight:600; }
+.controls { display:flex; gap:8px; margin-top:8px; align-items:center; }
+.list { margin-top:14px; max-height:620px; overflow:auto; }
+.inst { display:grid; grid-template-columns:28px 120px 46px 1fr auto; gap:8px; align-items:center; padding:6px 8px; border-bottom:1px solid var(--line); cursor:pointer; }
+.inst:hover { background:#2a2a2a; } .inst.playing { background:#1d2a38; }
+.inst .play { width:24px; height:24px; border-radius:50%; border:1px solid var(--line); display:grid; place-items:center; font-size:10px; }
+.inst.novid { cursor:default; } .inst.novid .play { opacity:.3; }
+.tag { display:inline-block; background:var(--chip); border-radius:10px; padding:0 7px; margin:1px 2px 1px 0; font-size:12px; color:var(--muted); }
+.tag.hi { color:var(--text); border:1px solid #555; }
+.muted { color:var(--muted); } .small { font-size:12px; }
+</style></head><body><main>
+<h1>{{.Player}} · round instances · {{.Map}}</h1>
+<p class="sub">Every round {{.Player}} played in {{.Demos}} demo(s): spawn, round type, what happened. {{.Recorded}} recorded as POV clips (freeze end to death, or to round end if alive) - <b>Play filtered</b> watches the rounds the filters leave, one after another.</p>
+
+<div class="filters" id="filters"></div>
+
+<div class="layout">
+<div>
+ <section class="card">
+  <h2>Paths <span class="muted small">- click a spawn · scroll to zoom · drag to pan · double-click resets</span></h2>
+  <div class="mapctl" id="mapCtl"></div>
+  <svg id="map" viewBox="0 0 {{.Radar.W}} {{.Radar.H}}"><image href="{{.Radar.DataURI}}" width="{{.Radar.W}}" height="{{.Radar.H}}" opacity=".6"/><g id="heat"></g><g id="paths"></g><g id="spawnDots"></g></svg>
+  <div class="small muted" id="mapNote"></div>
+ </section>
+ <section class="card" style="margin-top:16px">
+  <h2>By spawn <span class="muted small">- the rounds the other filters leave</span></h2>
+  <table id="bySpawn"></table>
+  <p class="muted small">Opening kill: he made the round's first kill. Opening death: he was it. Spawns are numbered north to south on the radar, then west to east.</p>
+ </section>
+</div>
+<div>
+ <section class="card">
+  <div class="stage"><video id="vid" controls preload="metadata"></video><canvas id="radar"></canvas>
+   <div id="keys"><div class="grid" id="kWASD"><div></div><div class="k" data-k="w">W</div><div></div><div class="k" data-k="a">A</div><div class="k" data-k="s">S</div><div class="k" data-k="d">D</div></div>
+    <div class="mods"><div class="k" data-k="walk">Walk</div><div class="k" data-k="crouch">Crouch</div><div class="k" data-k="jump">Jump</div></div>
+    <div class="mouse"><div class="k" data-k="fire">Fire</div><div class="k" data-k="scope">Scope</div></div>
+    <div class="src" id="kSrc"></div></div></div>
+  <div class="overlayctl" id="overlayCtl"><span>Overlay</span></div>
+  <div class="now" id="now"><span class="muted">Pick a round below, or Play filtered.</span></div>
+  <div class="controls">
+   <button class="chip" id="playAll">▶ Play filtered</button>
+   <button class="chip" id="prev">◀ Prev</button>
+   <button class="chip" id="next">Next ▶</button>
+   <span class="muted small" id="count"></span>
+  </div>
+  <div class="list" id="list"></div>
+ </section>
+</div>
+</div>
+</main>
+<script>
+const D = {{.JSON}};
+D.scale = {{.Radar.Scale}};
+const rows = D.rows;
+const F = { side:new Set(), teamBuy:new Set(), enemyBuy:new Set(), what:new Set(), weapon:new Set(), spawn:new Set(), demo:new Set() };
+const groups = [
+ ["side", "Side", ["T","CT"], (r,v)=>r.side===v],
+ ["teamBuy", "Buy", ["pistol","eco","force","full"], (r,v)=>r.teamBuy===v],
+ ["enemyBuy", "Against", ["pistol","eco","force","full"], (r,v)=>r.enemyBuy===v],
+ ["what", "Round", ["opening kill","opening death","multikill","no kill","survived","save","won","lost"], (r,v)=>
+   v==="opening kill"?r.openingKill : v==="opening death"?r.openingDeath : v==="multikill"?r.kills>=2 :
+   v==="no kill"?r.kills===0 : v==="survived"?!r.died : v==="save"?r.saved : v==="won"?r.won : !r.won],
+ ["weapon", "Kill with", ["rifle","awp","pistol","smg","heavy","sniper","grenade"], (r,v)=>r.classes.includes(v)],
+ ["spawn", "Spawn", D.spawns.map(s=>s.name), (r,v)=>r.spawn===v],
+ ["demo", "Demo", [...new Set(rows.map(r=>r.demo))], (r,v)=>r.demo===v, d=>d.replace(/^1-/,"").slice(0,8)],
+];
+// Within a group the chosen values are alternatives (any of); across groups
+// all must hold. "Round" is the exception: its values are all required,
+// so "opening kill" + "won" means both.
+function pass(r, skip) {
+ for (const [key,,,test] of groups) {
+  if (key===skip || !F[key].size) continue;
+  const vals=[...F[key]];
+  if (key==="what" ? !vals.every(v=>test(r,v)) : !vals.some(v=>test(r,v))) return false;
+ }
+ return true;
+}
+// One dropdown of checkboxes per group. Each option shows how many rounds
+// it would leave with the other filters as they are, so an empty choice is
+// visible before it is made.
+const filtersEl = document.getElementById("filters");
+const dds = [];
+for (const [key,label,vals,test,name] of groups) {
+ const w = document.createElement("div"); w.className="dd";
+ const b = document.createElement("button"); b.type="button"; b.className="ddbtn";
+ b.setAttribute("aria-haspopup","true"); b.setAttribute("aria-expanded","false");
+ const p = document.createElement("div"); p.className="ddpanel"; p.hidden=true;
+ if (key==="what") p.innerHTML = '<div class="ddnote">every one ticked must hold</div>';
+ const labels = vals.map(v=>{
+  const l = document.createElement("label");
+  l.innerHTML = '<input type="checkbox"><span></span><em></em>';
+  l.querySelector("span").textContent = name?name(v):v;
+  const cb = l.querySelector("input");
+  cb.onchange = ()=>{ cb.checked?F[key].add(v):F[key].delete(v); render(); };
+  p.appendChild(l); return l;
+ });
+ b.onclick = e=>{ e.stopPropagation(); const open = p.hidden; closeDropdowns(); p.hidden = !open; b.setAttribute("aria-expanded", String(open)); };
+ w.append(b,p); filtersEl.appendChild(w);
+ dds.push({key,label,vals,test,name,b,p,labels});
+}
+function closeDropdowns(){ for (const d of dds) { d.p.hidden=true; d.b.setAttribute("aria-expanded","false"); } }
+document.addEventListener("click", e=>{ if (!e.target.closest(".dd")) closeDropdowns(); });
+document.addEventListener("keydown", e=>{ if (e.key==="Escape") closeDropdowns(); });
+function syncFilters() {
+ for (const d of dds) {
+  const sel = d.vals.filter(v=>F[d.key].has(v));
+  d.b.textContent = "";
+  const l = document.createElement("span"); l.className="ddl"; l.textContent=d.label; d.b.appendChild(l);
+  d.b.append((sel.length ? sel.map(v=>d.name?d.name(v):v).join(d.key==="what"?" + ":", ") : "any")+" ▾");
+  d.b.title = sel.length ? d.label+": "+sel.join(d.key==="what"?" + ":", ") : "";
+  d.b.classList.toggle("on", sel.length>0);
+  // "Round" ticks combine with AND, so its counts are of the rounds left now
+  const base = rows.filter(r=>pass(r, d.key==="what" ? undefined : d.key));
+  d.vals.forEach((v,i)=>{
+   const n = base.filter(r=>d.test(r,v)).length, lab = d.labels[i];
+   lab.querySelector("input").checked = F[d.key].has(v);
+   lab.querySelector("em").textContent = n;
+   lab.classList.toggle("none", n===0 && !F[d.key].has(v));
+  });
+ }
+}
+const clear = document.createElement("button"); clear.className="chip"; clear.textContent="Clear all";
+clear.onclick = ()=>{ for (const k in F) F[k].clear(); render(); };
+filtersEl.appendChild(clear);
+
+const pct = (a,b)=>b?Math.round(100*a/b)+"%":"-";
+let shown = [], playing = -1, auto = false;
+function spawnCounts(base = rows.filter(r=>pass(r,"spawn"))) {
+ const per = {};
+ for (const r of base) (per[r.spawn] ??= []).push(r);
+ return per;
+}
+function render() {
+ syncFilters();
+ shown = rows.filter(r=>pass(r)); playing = -1;
+ // spawns: sized by the rounds the other filters leave at each
+ const base = rows.filter(r=>pass(r,"spawn"));
+ const per = spawnCounts(base);
+ drawMap(per);
+ const t = document.getElementById("bySpawn");
+ let h = "<tr><th>Spawn</th><th>Rounds</th><th>Opening kill</th><th>Opening death</th><th>Won</th><th>Kills/rd</th></tr>";
+ const names = D.spawns.map(s=>s.name).filter(n=>per[n]);
+ const tot = base.length;
+ for (const n of [...names, "all"]) {
+  const rs = n==="all" ? base : per[n];
+  if (!rs || !rs.length) continue;
+  const ok = rs.filter(r=>r.openingKill).length, od = rs.filter(r=>r.openingDeath).length;
+  const w = rs.filter(r=>r.won).length, k = rs.reduce((a,r)=>a+r.kills,0);
+  h += '<tr class="'+(n==="all"?"":"click")+'" data-s="'+n+'"><td>'+(n==="all"?"<b>All</b>":n)+'</td><td>'+rs.length+'</td>'+
+   '<td><span class="bar" style="width:'+Math.round(40*ok/rs.length)+'px"></span>'+pct(ok,rs.length)+'</td>'+
+   '<td>'+pct(od,rs.length)+'</td><td>'+pct(w,rs.length)+'</td><td>'+(k/rs.length).toFixed(2)+'</td></tr>';
+ }
+ t.innerHTML = h;
+ t.querySelectorAll("tr.click").forEach(tr=>tr.onclick=()=>pickSpawn(tr.dataset.s));
+
+ const list = document.getElementById("list"); list.innerHTML="";
+ shown.forEach((r,i)=>{
+  const d = document.createElement("div"); d.className="inst"+(r.video?"":" novid");
+  const hi = new Set(["opening kill","opening death","2k","3k","4k","ace"]);
+  const tags = r.tags.slice(1).map(x=>'<span class="tag'+(hi.has(x)?" hi":"")+'">'+x+'</span>').join("");
+  const end = r.died ? "died "+fmt(r.deathSec)+(r.killedBy?" to "+r.killedBy+" ("+r.deathWeapon+")":"") : "alive at round end";
+  d.innerHTML = '<div class="play">▶</div><div class="small">'+r.short.slice(0,10)+' · <b>R'+r.round+'</b></div><div>'+r.side+' '+(r.spawn||"")+'</div><div>'+tags+'</div><div class="small muted">'+end+'</div>';
+  if (r.video) d.onclick = ()=>{ auto=false; play(i); };
+  d.dataset.i = i; list.appendChild(d);
+ });
+ const v = shown.filter(r=>r.video).length;
+ document.getElementById("count").textContent = shown.length+" rounds · "+v+" recorded";
+}
+// ---- the whole map: every spawn, and the routes from the one picked ----
+const SVGNS = "http://www.w3.org/2000/svg", MAPW = {{.Radar.W}};
+const SIDE = {T:"#e8a93a", CT:"#5fa8ef"};
+// One click, one spawn: a click replaces the choice, a second click clears
+// it. The Spawn dropdown still takes several, and then all their routes show.
+function pickSpawn(name) {
+ const only = F.spawn.size===1 && F.spawn.has(name);
+ F.spawn.clear(); if (!only) F.spawn.add(name);
+ render();
+}
+function el(tag, attrs) { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; }
+function roundLine(r) {
+ return r.short.slice(0,8)+" · R"+r.round+" · "+r.teamBuy+" vs "+r.enemyBuy+" · "+(r.kills?r.kills+" kill(s)":"no kill")+
+  (r.openingKill?" (opening)":"")+" · "+(r.died?"died "+fmt(r.deathSec)+(r.killedBy?" to "+r.killedBy:""):"alive at round end")+
+  (r.video?" - click to play":"");
+}
+let hoverKey = null;
+// The radar image has wide empty margins, so the view is cropped to a square
+// around everywhere he went in any round and every spawn - fixed, so it does
+// not jump as filters change.
+const VIEW = (()=>{
+ let x0=Infinity, y0=Infinity, x1=-Infinity, y1=-Infinity;
+ const add=(x,y)=>{ x0=Math.min(x0,x); y0=Math.min(y0,y); x1=Math.max(x1,x); y1=Math.max(y1,y); };
+ for (const r of rows) if (r.path) { const P=r.path.pts; for (let i=0;i<P.length;i+=2) add(P[i]/10,P[i+1]/10); for (const k of r.path.kills||[]) add(k[2]/10,k[3]/10); }
+ for (const s of D.spawns) add(s.x,s.y);
+ if (!isFinite(x0)) return [0,0,MAPW];
+ const side = Math.max(x1-x0, y1-y0)*1.08 + 20, cx=(x0+x1)/2, cy=(y0+y1)/2;
+ return [cx-side/2, cy-side/2, side];
+})();
+// ---- heatmap: where he was, over the rounds the filters leave ----
+// Built once per set of rounds and mode on a grid over the home view, then
+// placed as an image, so zooming and panning only move it.
+const mapMode = Object.assign({view:"routes", heat:"time"}, JSON.parse(localStorage.getItem("povMap")||"{}"));
+const HEAT_MODES = [["time","Time spent","where he was, every quarter second alive"],["kills","Kills","where he stood when he killed"],["deaths","Deaths","where he died"]];
+let heatCache = {key:"", url:""}, heatNote = "";
+function heatPoints(rs, mode) {
+ const out = [];
+ for (const r of rs) {
+  if (!r.path) continue;
+  const P = r.path.pts;
+  if (mode==="time") for (let i=0;i<P.length;i+=2) out.push(P[i]/10, P[i+1]/10);
+  else if (mode==="kills") for (const k of r.path.kills||[]) out.push(k[0]/10, k[1]/10);
+  else if (r.died) out.push(P[P.length-2]/10, P[P.length-1]/10);
+ }
+ return out;
+}
+function drawHeat(on) {
+ const hg = document.getElementById("heat");
+ if (!on) { hg.innerHTML = ""; return; }
+ const key = mapMode.heat+"|"+shown.map(r=>r.key).join(",");
+ if (heatCache.key !== key) {
+  const pts = heatPoints(shown, mapMode.heat), N = 320, cell = VIEW[2]/N;
+  const g = new Float32Array(N*N);
+  for (let i=0;i<pts.length;i+=2) {
+   const cx = Math.floor((pts[i]-VIEW[0])/cell), cy = Math.floor((pts[i+1]-VIEW[1])/cell);
+   if (cx>=0 && cy>=0 && cx<N && cy<N) g[cy*N+cx]++;
+  }
+  // a Gaussian blur, rows then columns; kills and deaths are few, so wider
+  const sig = mapMode.heat==="time" ? 2.2 : 4.5, R = Math.ceil(sig*3), ker = [];
+  for (let d=-R; d<=R; d++) ker.push(Math.exp(-d*d/(2*sig*sig)));
+  const tmp = new Float32Array(N*N), b = new Float32Array(N*N);
+  for (let y=0;y<N;y++) for (let x=0;x<N;x++) { let a=0; for (let d=-R;d<=R;d++){ const xx=x+d; if (xx>=0&&xx<N) a+=g[y*N+xx]*ker[d+R]; } tmp[y*N+x]=a; }
+  for (let y=0;y<N;y++) for (let x=0;x<N;x++) { let a=0; for (let d=-R;d<=R;d++){ const yy=y+d; if (yy>=0&&yy<N) a+=tmp[yy*N+x]*ker[d+R]; } b[y*N+x]=a; }
+  // Scaled to the 98th percentile of the cells he visited, not the peak: one
+  // spot he stood in for long (a hold, the spawn) would otherwise leave the
+  // rest of the map dim; the square root washed every route out to one level.
+  const lit = []; for (const v of b) if (v>1e-3) lit.push(v);
+  lit.sort((p,q)=>p-q);
+  const max = lit.length ? lit[Math.floor(lit.length*0.98)] : 0;
+  const cv = document.createElement("canvas"); cv.width = cv.height = N;
+  const ctx = cv.getContext("2d"), img = ctx.createImageData(N,N);
+  for (let i=0;i<N*N;i++) {
+   const v = max ? b[i]/max : 0;
+   if (v < 0.03) continue;
+   // one hue, dim to bright: amber rising to a pale highlight
+   const t = Math.min(1, v);
+   img.data[4*i]   = 255;
+   img.data[4*i+1] = Math.round(140 + 96*t*t);
+   img.data[4*i+2] = Math.round(20 + 170*t*t*t);
+   img.data[4*i+3] = Math.round(255*(0.12 + 0.83*t));
+  }
+  ctx.putImageData(img,0,0);
+  heatCache = {key, url: cv.toDataURL()};
+  const n = mapMode.heat==="time" ? pts.length/2/4 : pts.length/2;
+  heatNote = shown.length+" round(s) - "+(mapMode.heat==="time" ? Math.round(n)+" seconds alive" : n+" "+mapMode.heat)+
+   (F.spawn.size ? " from "+[...F.spawn].join(", ") : "")+". Brighter is more; the brightest 2% of places all show at full.";
+ }
+ hg.innerHTML = "";
+ hg.appendChild(el("image", {href:heatCache.url, x:VIEW[0], y:VIEW[1], width:VIEW[2], height:VIEW[2], preserveAspectRatio:"none", "pointer-events":"none"}));
+}
+(function(){
+ const ctl = document.getElementById("mapCtl");
+ const chip = (label, title, on, click)=>{ const b=document.createElement("button"); b.className="chip"+(on?" on":""); b.textContent=label; b.title=title; b.onclick=click; return b; };
+ function build() {
+  ctl.innerHTML = "";
+  for (const [v,label,title] of [["routes","Routes","each round's path from the spawn picked"],["heat","Heatmap","where he spends his rounds, over every round the filters leave"]])
+   ctl.appendChild(chip(label, title, mapMode.view===v, ()=>{ mapMode.view=v; save(); }));
+  if (mapMode.view==="heat") {
+   const sep = document.createElement("span"); sep.className="sep"; ctl.appendChild(sep);
+   for (const [v,label,title] of HEAT_MODES) ctl.appendChild(chip(label, title, mapMode.heat===v, ()=>{ mapMode.heat=v; save(); }));
+   const k = document.createElement("span"); k.className="heatkey"; k.innerHTML = "less <i></i> more"; ctl.appendChild(k);
+  }
+ }
+ function save(){ localStorage.setItem("povMap", JSON.stringify(mapMode)); build(); drawMap(lastPer); }
+ build();
+})();
+// ---- zoom and pan: scroll zooms about the cursor, drag pans, double-click resets ----
+const mapSvg = document.getElementById("map");
+let cur = VIEW.slice(), lastPer = {};
+function setView(side, x, y) {
+ side = Math.min(VIEW[2], Math.max(VIEW[2]/8, side));
+ // stay inside the home view: nothing to see beyond it
+ x = Math.min(VIEW[0]+VIEW[2]-side, Math.max(VIEW[0], x));
+ y = Math.min(VIEW[1]+VIEW[2]-side, Math.max(VIEW[1], y));
+ cur = [x, y, side];
+ mapSvg.setAttribute("viewBox", cur.join(" ")+" "+side);
+ mapSvg.classList.toggle("zoomed", side < VIEW[2]);
+ drawMap(lastPer);
+}
+mapSvg.addEventListener("wheel", e=>{
+ e.preventDefault();
+ const b = mapSvg.getBoundingClientRect(), fx = (e.clientX-b.left)/b.width, fy = (e.clientY-b.top)/b.height;
+ const mx = cur[0]+fx*cur[2], my = cur[1]+fy*cur[2];   // the map point under the cursor
+ const side = Math.min(VIEW[2], Math.max(VIEW[2]/8, cur[2]*Math.exp(e.deltaY*(e.deltaMode ? 0.05 : 0.0015))));
+ setView(side, mx-fx*side, my-fy*side);   // ...stays under the cursor
+}, {passive:false});
+let drag = null;
+mapSvg.addEventListener("pointerdown", e=>{
+ if (e.button!==0) return;
+ drag = {x:e.clientX, y:e.clientY, v:cur.slice(), moved:false};
+});
+window.addEventListener("pointermove", e=>{
+ if (!drag) return;
+ const dx = e.clientX-drag.x, dy = e.clientY-drag.y;
+ if (!drag.moved && Math.hypot(dx,dy) < 4) return;   // a click, not a drag, so far
+ drag.moved = true; mapSvg.classList.add("panning");
+ const k = drag.v[2]/mapSvg.getBoundingClientRect().width;
+ setView(drag.v[2], drag.v[0]-dx*k, drag.v[1]-dy*k);
+});
+window.addEventListener("pointerup", ()=>{
+ if (drag && drag.moved) {   // the click that ends a drag must not pick a spawn or play a round
+  const stop = e=>{ e.stopPropagation(); e.preventDefault(); };
+  window.addEventListener("click", stop, {capture:true, once:true});
+  setTimeout(()=>window.removeEventListener("click", stop, {capture:true}), 0);
+ }
+ drag = null; mapSvg.classList.remove("panning");
+});
+mapSvg.addEventListener("dblclick", e=>{ e.preventDefault(); setView(VIEW[2], VIEW[0], VIEW[1]); });
+mapSvg.setAttribute("viewBox", VIEW.join(" ")+" "+VIEW[2]);
+function drawMap(per) {
+ lastPer = per;
+ // sizes follow the zoom, so marks and lines stay the same size on screen
+ const u = cur[2]/300, note = document.getElementById("mapNote");
+ const pg = document.getElementById("paths"), sg = document.getElementById("spawnDots");
+ pg.innerHTML = ""; sg.innerHTML = "";
+ const heatOn = mapMode.view==="heat";
+ drawHeat(heatOn);
+ const routes = !heatOn && F.spawn.size ? shown.filter(r=>r.path) : [];
+ const playingKey = playing>=0 && shown[playing] ? shown[playing].key : null;
+ const focus = hoverKey || playingKey;
+ for (const r of routes) {
+  const c = SIDE[r.side]||"#aaa", P = r.path.pts, pts = [];
+  for (let i=0;i<P.length;i+=2) pts.push((P[i]/10).toFixed(1)+","+(P[i+1]/10).toFixed(1));
+  const g = el("g", {class:"r"+(focus ? (r.key===focus?" hi":" dim") : "")});
+  // solid when the round was recorded and plays on click, dashed when not
+  const line = {class:"route", points:pts.join(" "), stroke:c, "stroke-width":u*0.7, opacity:.75};
+  if (!r.video) line["stroke-dasharray"] = (u*1.6)+" "+(u*1.1);
+  g.appendChild(el("polyline", line));
+  const n = P.length;
+  if (r.died) {   // where he fell
+   const x=P[n-2]/10, y=P[n-1]/10, d=u*1.6;
+   g.appendChild(el("path", {d:"M"+(x-d)+" "+(y-d)+"L"+(x+d)+" "+(y+d)+"M"+(x+d)+" "+(y-d)+"L"+(x-d)+" "+(y+d), stroke:"#ff5a52", "stroke-width":u*0.7, "pointer-events":"none"}));
+  } else {
+   g.appendChild(el("circle", {cx:P[n-2]/10, cy:P[n-1]/10, r:u*1.3, fill:"none", stroke:c, "stroke-width":u*0.6, "pointer-events":"none"}));
+  }
+  for (const k of r.path.kills||[]) {   // from where he stood to where they fell
+   g.appendChild(el("line", {x1:k[0]/10, y1:k[1]/10, x2:k[2]/10, y2:k[3]/10, stroke:"#fff", "stroke-width":u*0.35, "stroke-dasharray":u+" "+u*0.8, opacity:.8, "pointer-events":"none"}));
+   g.appendChild(el("circle", {cx:k[2]/10, cy:k[3]/10, r:u*1.1, fill:"#fff", stroke:"#111", "stroke-width":u*0.3, "pointer-events":"none"}));
+  }
+  // a wide invisible line over the route, so it is easy to point at
+  const hit = el("polyline", {class:"hit"+(r.video?" play":""), points:pts.join(" "), "stroke-width":u*3});
+  hit.onmouseenter = ()=>{ hoverKey=r.key; note.textContent=roundLine(r); drawMap(per); };
+  hit.onmouseleave = ()=>{ hoverKey=null; drawMap(per); };
+  if (r.video) hit.onclick = ()=>{ auto=false; play(shown.indexOf(r)); };
+  g.appendChild(hit);
+  pg.appendChild(g);
+ }
+ for (const s of D.spawns) {
+  if (F.side.size && !F.side.has(s.side)) continue;
+  const n = (per[s.name]||[]).length, rad = u*(1.4+0.55*Math.sqrt(n));
+  const g = el("g", {class:"spawn"+(F.spawn.has(s.name)?" on":"")+(F.spawn.size && !F.spawn.has(s.name)?" dim":"")});
+  g.appendChild(el("title", {})).textContent = s.name+": "+n+" round(s)";
+  g.appendChild(el("circle", {cx:s.x, cy:s.y, r:rad, fill:n?SIDE[s.side]:"#666", "stroke-width":u*(F.spawn.has(s.name)?0.7:0.35)}));
+  // spawns sit a few units apart, so only the picked ones are labelled
+  if (F.spawn.has(s.name)) {
+   const t = el("text", {x:s.x, y:s.y-rad-u*0.8, "text-anchor":"middle", "font-size":u*4.5, "stroke-width":u*0.8}); t.textContent = s.name;
+   g.appendChild(t);
+  }
+  g.onclick = ()=>pickSpawn(s.name);
+  sg.appendChild(g);
+ }
+ if (heatOn) note.textContent = heatNote;
+ else if (!hoverKey) note.textContent = !F.spawn.size ? "Click a spawn to see the routes he took from it." :
+  routes.length+" route(s) from "+[...F.spawn].join(", ")+" - solid: recorded, click to play; dashed: no clip. Red X: where he died, ring: alive at round end, white dot: an enemy he killed. Point at a route for the round.";
+}
+function fmt(s){ s=Math.round(s); return Math.floor(s/60)+":"+String(s%60).padStart(2,"0"); }
+const vid = document.getElementById("vid");
+function play(i) {
+ if (i<0 || i>=shown.length) return;
+ playing = i; const r = shown[i];
+ document.querySelectorAll(".inst.playing").forEach(e=>e.classList.remove("playing"));
+ const el = document.querySelector('.inst[data-i="'+i+'"]'); if (el) { el.classList.add("playing"); el.scrollIntoView({block:"nearest"}); }
+ document.getElementById("now").innerHTML = '<b>'+r.short+' · round '+r.round+'</b> · '+r.side+' '+r.spawn+' · '+r.teamBuy+' vs '+r.enemyBuy+
+   ' · '+(r.kills?r.kills+" kill(s): "+r.weapons.join(", "):"no kills")+' · '+(r.died?"died "+fmt(r.deathSec)+(r.killedBy?" to "+r.killedBy:""):"alive at round end");
+ vid.src = r.video; setTrack(r); vid.play();
+ drawMap(spawnCounts());
+}
+function step(dir) { let i = playing; do { i += dir; } while (i>=0 && i<shown.length && !shown[i].video); play(i); }
+vid.onended = ()=>{ if (auto) step(1); };
+document.getElementById("playAll").onclick = ()=>{ auto=true; playing=-1; step(1); };
+document.getElementById("next").onclick = ()=>step(1);
+document.getElementById("prev").onclick = ()=>step(-1);
+render();
+
+// ---- radar: drawn from the demo's own positions, synced to the video ----
+// Video time t is the clip's start tick + t*rate (measured: every clip runs
+// exactly its tick span), so sample t*rate/step of the clip's track.
+const radarImg = new Image();
+radarImg.src = document.querySelector("#map image").getAttribute("href");
+const cv = document.getElementById("radar"), cx = cv.getContext("2d");
+// Off by default: CS2's own HUD radar is in the footage and is preferred,
+// since it shows what he saw. Kept for whole-map context, all ten players.
+const opt = Object.assign({keys:true, radar:false, enemies:true, follow:true, big:false}, JSON.parse(localStorage.getItem("povOverlay2")||"{}"));
+const ctl = document.getElementById("overlayCtl");
+for (const [k,label,title] of [["keys","Keys","the keys he is pressing: from the demo when it recorded them, else worked out from his movement"],["radar","Radar","show the radar over the video"],["enemies","Enemies","show the other team too: more than he could see"],["follow","Follow","centre on him; off shows the whole map"],["big","Large","a bigger radar"]]) {
+ const b = document.createElement("button"); b.className="chip"+(opt[k]?" on":""); b.textContent=label; b.title=title;
+ b.onclick = ()=>{ opt[k]=!opt[k]; b.classList.toggle("on",opt[k]); localStorage.setItem("povOverlay2",JSON.stringify(opt)); draw(); drawKeys(); };
+ ctl.appendChild(b);
+}
+const COL = {T:"#e8a93a", CT:"#5fa8ef"};
+let track = null;
+function setTrack(r){ track = r && D.tracks ? D.tracks[r.key] : null; draw(); drawKeys(); }
+function lerpAng(a,b,f){ let d=((b-a+540)%360)-180; return a+d*f; }
+function draw() {
+ const on = opt.radar && track;
+ cv.style.display = on ? "block" : "none";
+ cv.classList.toggle("big", opt.big);
+ if (!on) return;
+ const W = cv.clientWidth*devicePixelRatio; if (cv.width!==W) { cv.width=W; cv.height=W; }
+ const T = track, n = T.players.length;
+ const fi = Math.max(0, vid.currentTime*T.rate/T.step), i0 = Math.min(Math.floor(fi), T.frames.length-1), i1 = Math.min(i0+1, T.frames.length-1), fr = fi-Math.floor(fi);
+ const A = T.frames[i0], B = T.frames[i1];
+ const P = T.players.map((p,j)=>{
+  const k=4*j, alive = A[k+3]===1;
+  const f = (alive && B[k+3]===1) ? fr : 0;   // never slide a corpse
+  return {...p, x:(A[k]+(B[k]-A[k])*f)/10, y:(A[k+1]+(B[k+1]-A[k+1])*f)/10, yaw:lerpAng(A[k+2],B[k+2],f), alive, seen:A[k]!==0||A[k+1]!==0};
+ });
+ const me = P.find(p=>p.self);
+ // view: 2400 world units across around him, or the whole radar image
+ const span = opt.follow && me ? 2400/(D.scale||5) : Math.max(radarImg.width,1024);
+ const ox = opt.follow && me ? me.x-span/2 : 0, oy = opt.follow && me ? me.y-span/2 : 0;
+ const s = cv.width/span, X = x=>(x-ox)*s, Y = y=>(y-oy)*s, u = cv.width/170;
+ cx.clearRect(0,0,cv.width,cv.height);
+ cx.save(); cx.globalAlpha=.85; cx.drawImage(radarImg, -ox*s, -oy*s, radarImg.width*s, radarImg.height*s); cx.restore();
+ const t = vid.currentTime;
+ for (const g of T.utility||[]) {
+  if (t<g.from || t>g.to) continue;
+  cx.beginPath(); cx.arc(X(g.x),Y(g.y),Math.max(g.r*s,3*u),0,7);
+  cx.fillStyle = g.kind==="smoke" ? "rgba(210,210,210,.55)" : "rgba(255,105,40,.5)"; cx.fill();
+ }
+ const mySide = me ? me.side : "";
+ for (const p of P) {
+  if (!p.seen || (!opt.enemies && p.side!==mySide)) continue;
+  const x=X(p.x), y=Y(p.y), c=COL[p.side]||"#aaa";
+  if (!p.alive) {   // dead: an X where they fell
+   cx.strokeStyle=c; cx.globalAlpha=.8; cx.lineWidth=1.4*u; const d=3*u;
+   cx.beginPath(); cx.moveTo(x-d,y-d); cx.lineTo(x+d,y+d); cx.moveTo(x+d,y-d); cx.lineTo(x-d,y+d); cx.stroke(); cx.globalAlpha=1; continue;
+  }
+  const a = -p.yaw*Math.PI/180;   // world yaw is counter-clockwise from east; the radar's y points down
+  if (p.self) {   // his field of view, roughly the 90 degrees on screen
+   cx.beginPath(); cx.moveTo(x,y); cx.arc(x,y,40*u,a-Math.PI/4,a+Math.PI/4); cx.closePath();
+   const gr = cx.createRadialGradient(x,y,0,x,y,40*u); gr.addColorStop(0,"rgba(255,255,255,.35)"); gr.addColorStop(1,"rgba(255,255,255,0)");
+   cx.fillStyle=gr; cx.fill();
+  }
+  cx.strokeStyle=c; cx.lineWidth=1.2*u; cx.beginPath(); cx.moveTo(x,y); cx.lineTo(x+Math.cos(a)*7*u, y+Math.sin(a)*7*u); cx.stroke();
+  cx.beginPath(); cx.arc(x,y,(p.self?4.2:3.4)*u,0,7); cx.fillStyle=c; cx.fill();
+  cx.lineWidth=(p.self?1.6:1)*u; cx.strokeStyle=p.self?"#fff":"#111"; cx.stroke();
+ }
+}
+// ---- keys: spans of video seconds per key, lit while the video is inside one ----
+const keysEl = document.getElementById("keys"), keyEls = [...keysEl.querySelectorAll(".k")], wasd = document.getElementById("kWASD");
+const down = (k,t)=>(track.keys[k]||[]).some(([a,b])=>t>=a && t<b);
+function drawKeys() {
+ const on = opt.keys && track && track.keys;
+ keysEl.classList.toggle("on", !!on);
+ if (!on) return;
+ const t = vid.currentTime;
+ for (const e of keyEls) e.classList.toggle("down", down(e.dataset.k,t));
+ const inferred = track.keySource==="inferred";
+ wasd.classList.toggle("air", inferred && down("air",t));
+ document.getElementById("kSrc").textContent = inferred ? "keys from movement" : "keys recorded";
+}
+(function loop(){ if (track && !vid.paused) { if (opt.radar) draw(); if (opt.keys) drawKeys(); } requestAnimationFrame(loop); })();
+vid.addEventListener("seeked", ()=>{ draw(); drawKeys(); }); vid.addEventListener("loadeddata", ()=>{ draw(); drawKeys(); });
+window.addEventListener("resize", draw);
+// #r=<demo>/<round>&t=<seconds> opens that round paused at that moment: a
+// link to one moment of one clip.
+(function(){
+ const h = new URLSearchParams(location.hash.slice(1)), key = h.get("r");
+ if (!key) return;
+ const i = shown.findIndex(r=>r.key===key && r.video); if (i<0) return;
+ play(i); vid.pause();
+ vid.addEventListener("loadedmetadata", ()=>{ vid.currentTime = +h.get("t")||0; }, {once:true});
+})();
+</script>
+</body></html>`))
