@@ -467,7 +467,17 @@ type radarInfo struct {
 	PosX, PosY, Scale float64
 	W, H              int
 	DataURI           template.URL
+
+	// HasLower is set on a map with two floors (Nuke, Vertigo): its .txt
+	// has a "lower" vertical section and a <map>_lower.png sits beside it.
+	// Below Split (world z) a point belongs on Lower, the second image.
+	HasLower bool
+	Split    float64
+	Lower    template.URL
 }
+
+// low is whether world height z is on the map's lower floor.
+func (r radarInfo) low(z float32) bool { return r.HasLower && float64(z) < r.Split }
 
 func readRadar(dir, mapName string) (radarInfo, error) {
 	var r radarInfo
@@ -494,6 +504,15 @@ func readRadar(dir, mapName string) (radarInfo, error) {
 	}
 	r.W, r.H = cfg.Width, cfg.Height
 	r.DataURI = template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(png))
+	// The lower section's AltitudeMax is the floor's ceiling: the height
+	// below which CS2 itself switches to the lower radar.
+	if m := regexp.MustCompile(`"lower"[^{]*\{[^}]*"AltitudeMax"\s+"(-?[0-9.]+)"`).FindSubmatch(txt); m != nil {
+		if low, err := os.ReadFile(filepath.Join(dir, mapName+"_lower.png")); err == nil {
+			r.HasLower = true
+			r.Split, _ = strconv.ParseFloat(string(m[1]), 64)
+			r.Lower = template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(low))
+		}
+	}
 	return r, nil
 }
 

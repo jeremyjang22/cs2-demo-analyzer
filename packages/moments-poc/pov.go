@@ -324,6 +324,7 @@ video { width:100%; background:#000; border-radius:6px; display:block; aspect-ra
 /* pointer-events none: the video's own controls stay usable underneath */
 #radar { position:absolute; left:12px; top:12px; width:27%; aspect-ratio:1; border-radius:6px; pointer-events:none; background:rgba(10,10,10,.55); display:none; }
 #radar.big { width:46%; }
+#radar.two { width:46%; aspect-ratio:2; } #radar.two.big { width:80%; }
 .overlayctl { display:flex; gap:6px; align-items:center; margin-top:8px; flex-wrap:wrap; }
 .overlayctl > span { color:var(--muted); font-size:12px; margin-right:2px; }
 .now { margin:8px 0 0; min-height:40px; }
@@ -348,7 +349,7 @@ video { width:100%; background:#000; border-radius:6px; display:block; aspect-ra
  <section class="card">
   <h2>Paths <span class="muted small">- click a spawn · scroll to zoom · drag to pan · double-click resets</span></h2>
   <div class="mapctl" id="mapCtl"></div>
-  <svg id="map" viewBox="0 0 {{.Radar.W}} {{.Radar.H}}"><image href="{{.Radar.DataURI}}" width="{{.Radar.W}}" height="{{.Radar.H}}" opacity=".6"/><g id="heat"></g><g id="paths"></g><g id="spawnDots"></g></svg>
+  <svg id="map" viewBox="0 0 {{.Radar.W}} {{.Radar.H}}"><defs><clipPath id="clipU"><rect id="clipURect"/></clipPath><clipPath id="clipL"><rect id="clipLRect"/></clipPath></defs><image id="upperImg" href="{{.Radar.DataURI}}" width="{{.Radar.W}}" height="{{.Radar.H}}" opacity=".6"/>{{if .Radar.HasLower}}<image id="lowerImg" href="{{.Radar.Lower}}" width="{{.Radar.W}}" height="{{.Radar.H}}" opacity=".6"/>{{end}}<g id="heat"></g><g id="paths"></g><g id="spawnDots"></g><g id="floorLabels"></g></svg>
   <div class="small muted" id="mapNote"></div>
  </section>
  <section class="card" style="margin-top:16px">
@@ -385,6 +386,7 @@ video { width:100%; background:#000; border-radius:6px; display:block; aspect-ra
 <script>
 const D = {{.JSON}};
 D.scale = {{.Radar.Scale}};
+D.lower = {{.Radar.HasLower}};
 const rows = D.rows;
 const F = { side:new Set(), teamBuy:new Set(), enemyBuy:new Set(), what:new Set(), weapon:new Set(), spawn:new Set(), demo:new Set() };
 const groups = [
@@ -517,18 +519,40 @@ function roundLine(r) {
   (r.video?" - click to play":"");
 }
 let hoverKey = null;
-// The radar image has wide empty margins, so the view is cropped to a square
-// around everywhere he went in any round and every spawn - fixed, so it does
-// not jump as filters change.
-const VIEW = (()=>{
+// The radar image has wide empty margins, so the view is cropped around
+// everywhere he went in any round and every spawn - fixed, so it does not
+// jump as filters change. VIEW is [x, y, height] of the whole view, which is
+// ASP times as wide as it is high; zoom and pan keep that shape.
+//
+// One floor: a square. Two floors (Nuke, Vertigo): both shown at once, upper
+// above lower, each a rectangle around where anyone went - on Nuke that is
+// wide and short, so stacked each floor gets the column's full width. Both
+// floors share the crop, so a spot below sits straight under the same spot
+// above, and each stretch of a route is drawn on the floor he was on.
+const TWO = D.lower;
+const [VIEW, ASP, PH, DY] = (()=>{
  let x0=Infinity, y0=Infinity, x1=-Infinity, y1=-Infinity;
  const add=(x,y)=>{ x0=Math.min(x0,x); y0=Math.min(y0,y); x1=Math.max(x1,x); y1=Math.max(y1,y); };
  for (const r of rows) if (r.path) { const P=r.path.pts; for (let i=0;i<P.length;i+=2) add(P[i]/10,P[i+1]/10); for (const k of r.path.kills||[]) add(k[2]/10,k[3]/10); }
  for (const s of D.spawns) add(s.x,s.y);
- if (!isFinite(x0)) return [0,0,MAPW];
- const side = Math.max(x1-x0, y1-y0)*1.08 + 20, cx=(x0+x1)/2, cy=(y0+y1)/2;
- return [cx-side/2, cy-side/2, side];
+ if (!isFinite(x0)) return [[0,0,MAPW], 1, MAPW, 0];
+ const cx=(x0+x1)/2, cy=(y0+y1)/2;
+ if (!TWO) { const side = Math.max(x1-x0, y1-y0)*1.08 + 20; return [[cx-side/2, cy-side/2, side], 1, side, 0]; }
+ const w = (x1-x0)*1.08 + 20, h = Math.max((y1-y0)*1.08 + 20, w*0.45), dy = h*1.04;
+ return [[cx-w/2, cy-h/2, dy+h], w/(dy+h), h, dy];
 })();
+const floorY = (y, low)=> low ? y+DY : y;
+const lowSet = p => p._low || (p._low = new Set(p.low||[]));
+if (TWO) {
+ const PW = VIEW[2]*ASP;
+ for (const [id,dy] of [["clipURect",0],["clipLRect",DY]]) {
+  const c = document.getElementById(id);
+  c.setAttribute("x", VIEW[0]); c.setAttribute("y", VIEW[1]+dy); c.setAttribute("width", PW); c.setAttribute("height", PH);
+ }
+ document.getElementById("upperImg").setAttribute("clip-path", "url(#clipU)");
+ const li = document.getElementById("lowerImg"); li.setAttribute("y", DY); li.setAttribute("clip-path", "url(#clipL)");
+ document.getElementById("map").style.aspectRatio = ASP;
+}
 // ---- heatmap: where he was, over the rounds the filters leave ----
 // Built once per set of rounds and mode on a grid over the home view, then
 // placed as an image, so zooming and panning only move it.
@@ -539,10 +563,10 @@ function heatPoints(rs, mode) {
  const out = [];
  for (const r of rs) {
   if (!r.path) continue;
-  const P = r.path.pts;
-  if (mode==="time") for (let i=0;i<P.length;i+=2) out.push(P[i]/10, P[i+1]/10);
-  else if (mode==="kills") for (const k of r.path.kills||[]) out.push(k[0]/10, k[1]/10);
-  else if (r.died) out.push(P[P.length-2]/10, P[P.length-1]/10);
+  const P = r.path.pts, low = lowSet(r.path);
+  if (mode==="time") for (let i=0;i<P.length;i+=2) out.push(P[i]/10, floorY(P[i+1]/10, low.has(i/2)));
+  else if (mode==="kills") for (const k of r.path.kills||[]) out.push(k[0]/10, floorY(k[1]/10, k[4]===1));
+  else if (r.died) out.push(P[P.length-2]/10, floorY(P[P.length-1]/10, low.has(P.length/2-1)));
  }
  return out;
 }
@@ -551,27 +575,31 @@ function drawHeat(on) {
  if (!on) { hg.innerHTML = ""; return; }
  const key = mapMode.heat+"|"+shown.map(r=>r.key).join(",");
  if (heatCache.key !== key) {
-  const pts = heatPoints(shown, mapMode.heat), N = 320, cell = VIEW[2]/N;
-  const g = new Float32Array(N*N);
+  // N columns across the view; as many rows as it is high (two floors and
+  // the gap between them, on a two-floor map)
+  const pts = heatPoints(shown, mapMode.heat), NX = 320, N = Math.round(NX/ASP), cell = VIEW[2]*ASP/NX;
+  const g = new Float32Array(NX*N);
   for (let i=0;i<pts.length;i+=2) {
    const cx = Math.floor((pts[i]-VIEW[0])/cell), cy = Math.floor((pts[i+1]-VIEW[1])/cell);
-   if (cx>=0 && cy>=0 && cx<N && cy<N) g[cy*N+cx]++;
+   if (cx>=0 && cy>=0 && cx<NX && cy<N) g[cy*NX+cx]++;
   }
   // a Gaussian blur, rows then columns; kills and deaths are few, so wider
   const sig = mapMode.heat==="time" ? 2.2 : 4.5, R = Math.ceil(sig*3), ker = [];
   for (let d=-R; d<=R; d++) ker.push(Math.exp(-d*d/(2*sig*sig)));
-  const tmp = new Float32Array(N*N), b = new Float32Array(N*N);
-  for (let y=0;y<N;y++) for (let x=0;x<N;x++) { let a=0; for (let d=-R;d<=R;d++){ const xx=x+d; if (xx>=0&&xx<N) a+=g[y*N+xx]*ker[d+R]; } tmp[y*N+x]=a; }
-  for (let y=0;y<N;y++) for (let x=0;x<N;x++) { let a=0; for (let d=-R;d<=R;d++){ const yy=y+d; if (yy>=0&&yy<N) a+=tmp[yy*N+x]*ker[d+R]; } b[y*N+x]=a; }
+  const tmp = new Float32Array(NX*N), b = new Float32Array(NX*N);
+  for (let y=0;y<N;y++) for (let x=0;x<NX;x++) { let a=0; for (let d=-R;d<=R;d++){ const xx=x+d; if (xx>=0&&xx<NX) a+=g[y*NX+xx]*ker[d+R]; } tmp[y*NX+x]=a; }
+  for (let y=0;y<N;y++) for (let x=0;x<NX;x++) { let a=0; for (let d=-R;d<=R;d++){ const yy=y+d; if (yy>=0&&yy<N) a+=tmp[yy*NX+x]*ker[d+R]; } b[y*NX+x]=a; }
+  // the blur must not carry one floor into the gap or onto the other
+  if (TWO) for (let y=Math.floor(PH/cell); y<Math.min(N, Math.ceil(DY/cell)); y++) for (let x=0;x<NX;x++) b[y*NX+x]=0;
   // Scaled to the 98th percentile of the cells he visited, not the peak: one
   // spot he stood in for long (a hold, the spawn) would otherwise leave the
   // rest of the map dim; the square root washed every route out to one level.
   const lit = []; for (const v of b) if (v>1e-3) lit.push(v);
   lit.sort((p,q)=>p-q);
   const max = lit.length ? lit[Math.floor(lit.length*0.98)] : 0;
-  const cv = document.createElement("canvas"); cv.width = cv.height = N;
-  const ctx = cv.getContext("2d"), img = ctx.createImageData(N,N);
-  for (let i=0;i<N*N;i++) {
+  const cv = document.createElement("canvas"); cv.width = NX; cv.height = N;
+  const ctx = cv.getContext("2d"), img = ctx.createImageData(NX,N);
+  for (let i=0;i<NX*N;i++) {
    const v = max ? b[i]/max : 0;
    if (v < 0.03) continue;
    // one hue, dim to bright: amber rising to a pale highlight
@@ -588,7 +616,7 @@ function drawHeat(on) {
    (F.spawn.size ? " from "+[...F.spawn].join(", ") : "")+". Brighter is more; the brightest 2% of places all show at full.";
  }
  hg.innerHTML = "";
- hg.appendChild(el("image", {href:heatCache.url, x:VIEW[0], y:VIEW[1], width:VIEW[2], height:VIEW[2], preserveAspectRatio:"none", "pointer-events":"none"}));
+ hg.appendChild(el("image", {href:heatCache.url, x:VIEW[0], y:VIEW[1], width:VIEW[2]*ASP, height:VIEW[2], preserveAspectRatio:"none", "pointer-events":"none"}));
 }
 (function(){
  const ctl = document.getElementById("mapCtl");
@@ -611,20 +639,21 @@ const mapSvg = document.getElementById("map");
 let cur = VIEW.slice(), lastPer = {};
 function setView(side, x, y) {
  side = Math.min(VIEW[2], Math.max(VIEW[2]/8, side));
- // stay inside the home view: nothing to see beyond it
- x = Math.min(VIEW[0]+VIEW[2]-side, Math.max(VIEW[0], x));
+ // stay inside the home view: nothing to see beyond it. cur holds the
+ // height; the view is ASP times as wide (two floors side by side).
+ x = Math.min(VIEW[0]+(VIEW[2]-side)*ASP, Math.max(VIEW[0], x));
  y = Math.min(VIEW[1]+VIEW[2]-side, Math.max(VIEW[1], y));
  cur = [x, y, side];
- mapSvg.setAttribute("viewBox", cur.join(" ")+" "+side);
+ mapSvg.setAttribute("viewBox", x+" "+y+" "+side*ASP+" "+side);
  mapSvg.classList.toggle("zoomed", side < VIEW[2]);
  drawMap(lastPer);
 }
 mapSvg.addEventListener("wheel", e=>{
  e.preventDefault();
  const b = mapSvg.getBoundingClientRect(), fx = (e.clientX-b.left)/b.width, fy = (e.clientY-b.top)/b.height;
- const mx = cur[0]+fx*cur[2], my = cur[1]+fy*cur[2];   // the map point under the cursor
+ const mx = cur[0]+fx*cur[2]*ASP, my = cur[1]+fy*cur[2];   // the map point under the cursor
  const side = Math.min(VIEW[2], Math.max(VIEW[2]/8, cur[2]*Math.exp(e.deltaY*(e.deltaMode ? 0.05 : 0.0015))));
- setView(side, mx-fx*side, my-fy*side);   // ...stays under the cursor
+ setView(side, mx-fx*side*ASP, my-fy*side);   // ...stays under the cursor
 }, {passive:false});
 let drag = null;
 mapSvg.addEventListener("pointerdown", e=>{
@@ -636,7 +665,7 @@ window.addEventListener("pointermove", e=>{
  const dx = e.clientX-drag.x, dy = e.clientY-drag.y;
  if (!drag.moved && Math.hypot(dx,dy) < 4) return;   // a click, not a drag, so far
  drag.moved = true; mapSvg.classList.add("panning");
- const k = drag.v[2]/mapSvg.getBoundingClientRect().width;
+ const k = drag.v[2]*ASP/mapSvg.getBoundingClientRect().width;
  setView(drag.v[2], drag.v[0]-dx*k, drag.v[1]-dy*k);
 });
 window.addEventListener("pointerup", ()=>{
@@ -648,43 +677,61 @@ window.addEventListener("pointerup", ()=>{
  drag = null; mapSvg.classList.remove("panning");
 });
 mapSvg.addEventListener("dblclick", e=>{ e.preventDefault(); setView(VIEW[2], VIEW[0], VIEW[1]); });
-mapSvg.setAttribute("viewBox", VIEW.join(" ")+" "+VIEW[2]);
+mapSvg.setAttribute("viewBox", VIEW[0]+" "+VIEW[1]+" "+VIEW[2]*ASP+" "+VIEW[2]);
 function drawMap(per) {
  lastPer = per;
  // sizes follow the zoom, so marks and lines stay the same size on screen
- const u = cur[2]/300, note = document.getElementById("mapNote");
+ // (by width: the view is ASP times as wide as cur[2], its height)
+ const u = cur[2]*ASP/300, note = document.getElementById("mapNote");
  const pg = document.getElementById("paths"), sg = document.getElementById("spawnDots");
  pg.innerHTML = ""; sg.innerHTML = "";
+ const fl = document.getElementById("floorLabels"); fl.innerHTML = "";
+ if (TWO) for (const [name,dy] of [["Upper floor",0],["Lower floor",DY]]) {
+  const t = el("text", {x:VIEW[0]+u*3, y:VIEW[1]+dy+u*7, "font-size":u*5, fill:"#ddd", stroke:"#111", "stroke-width":u*0.8, "paint-order":"stroke", "pointer-events":"none"});
+  t.textContent = name; fl.appendChild(t);
+ }
  const heatOn = mapMode.view==="heat";
  drawHeat(heatOn);
  const routes = !heatOn && F.spawn.size ? shown.filter(r=>r.path) : [];
  const playingKey = playing>=0 && shown[playing] ? shown[playing].key : null;
  const focus = hoverKey || playingKey;
  for (const r of routes) {
-  const c = SIDE[r.side]||"#aaa", P = r.path.pts, pts = [];
-  for (let i=0;i<P.length;i+=2) pts.push((P[i]/10).toFixed(1)+","+(P[i+1]/10).toFixed(1));
+  const c = SIDE[r.side]||"#aaa", P = r.path.pts, low = lowSet(r.path);
+  // one run per stretch on one floor; a single-floor map has one run
+  const runs = []; let run = null, was = null;
+  for (let i=0;i<P.length;i+=2) {
+   const l = low.has(i/2);
+   if (l!==was) { run = []; runs.push(run); was = l; }
+   run.push((P[i]/10).toFixed(1)+","+floorY(P[i+1]/10, l).toFixed(1));
+  }
   const g = el("g", {class:"r"+(focus ? (r.key===focus?" hi":" dim") : "")});
   // solid when the round was recorded and plays on click, dashed when not
-  const line = {class:"route", points:pts.join(" "), stroke:c, "stroke-width":u*0.7, opacity:.75};
-  if (!r.video) line["stroke-dasharray"] = (u*1.6)+" "+(u*1.1);
-  g.appendChild(el("polyline", line));
-  const n = P.length;
+  for (const pts of runs) {
+   const line = {class:"route", points:pts.join(" "), stroke:c, "stroke-width":u*0.7, opacity:.75};
+   if (!r.video) line["stroke-dasharray"] = (u*1.6)+" "+(u*1.1);
+   g.appendChild(el("polyline", line));
+  }
+  const n = P.length, endLow = low.has(n/2-1);
   if (r.died) {   // where he fell
-   const x=P[n-2]/10, y=P[n-1]/10, d=u*1.6;
+   const x=P[n-2]/10, y=floorY(P[n-1]/10, endLow), d=u*1.6;
    g.appendChild(el("path", {d:"M"+(x-d)+" "+(y-d)+"L"+(x+d)+" "+(y+d)+"M"+(x+d)+" "+(y-d)+"L"+(x-d)+" "+(y+d), stroke:"#ff5a52", "stroke-width":u*0.7, "pointer-events":"none"}));
   } else {
-   g.appendChild(el("circle", {cx:P[n-2]/10, cy:P[n-1]/10, r:u*1.3, fill:"none", stroke:c, "stroke-width":u*0.6, "pointer-events":"none"}));
+   g.appendChild(el("circle", {cx:P[n-2]/10, cy:floorY(P[n-1]/10, endLow), r:u*1.3, fill:"none", stroke:c, "stroke-width":u*0.6, "pointer-events":"none"}));
   }
   for (const k of r.path.kills||[]) {   // from where he stood to where they fell
-   g.appendChild(el("line", {x1:k[0]/10, y1:k[1]/10, x2:k[2]/10, y2:k[3]/10, stroke:"#fff", "stroke-width":u*0.35, "stroke-dasharray":u+" "+u*0.8, opacity:.8, "pointer-events":"none"}));
-   g.appendChild(el("circle", {cx:k[2]/10, cy:k[3]/10, r:u*1.1, fill:"#fff", stroke:"#111", "stroke-width":u*0.3, "pointer-events":"none"}));
+   const y1 = floorY(k[1]/10, k[4]===1), y2 = floorY(k[3]/10, k[5]===1);
+   if (k[4]===k[5])   // across floors a line would cross the gap between the panels
+    g.appendChild(el("line", {x1:k[0]/10, y1, x2:k[2]/10, y2, stroke:"#fff", "stroke-width":u*0.35, "stroke-dasharray":u+" "+u*0.8, opacity:.8, "pointer-events":"none"}));
+   g.appendChild(el("circle", {cx:k[2]/10, cy:y2, r:u*1.1, fill:"#fff", stroke:"#111", "stroke-width":u*0.3, "pointer-events":"none"}));
   }
-  // a wide invisible line over the route, so it is easy to point at
-  const hit = el("polyline", {class:"hit"+(r.video?" play":""), points:pts.join(" "), "stroke-width":u*3});
-  hit.onmouseenter = ()=>{ hoverKey=r.key; note.textContent=roundLine(r); drawMap(per); };
-  hit.onmouseleave = ()=>{ hoverKey=null; drawMap(per); };
-  if (r.video) hit.onclick = ()=>{ auto=false; play(shown.indexOf(r)); };
-  g.appendChild(hit);
+  // a wide invisible line over each stretch, so the route is easy to point at
+  for (const pts of runs) {
+   const hit = el("polyline", {class:"hit"+(r.video?" play":""), points:pts.join(" "), "stroke-width":u*3});
+   hit.onmouseenter = ()=>{ hoverKey=r.key; note.textContent=roundLine(r); drawMap(per); };
+   hit.onmouseleave = ()=>{ hoverKey=null; drawMap(per); };
+   if (r.video) hit.onclick = ()=>{ auto=false; play(shown.indexOf(r)); };
+   g.appendChild(hit);
+  }
   pg.appendChild(g);
  }
  for (const s of D.spawns) {
@@ -728,7 +775,9 @@ render();
 // Video time t is the clip's start tick + t*rate (measured: every clip runs
 // exactly its tick span), so sample t*rate/step of the clip's track.
 const radarImg = new Image();
-radarImg.src = document.querySelector("#map image").getAttribute("href");
+radarImg.src = document.getElementById("upperImg").getAttribute("href");
+const lowerImg = new Image();
+if (TWO) lowerImg.src = document.getElementById("lowerImg").getAttribute("href");
 const cv = document.getElementById("radar"), cx = cv.getContext("2d");
 // Off by default: CS2's own HUD radar is in the footage and is preferred,
 // since it shows what he saw. Kept for whole-map context, all ten players.
@@ -747,32 +796,38 @@ function draw() {
  const on = opt.radar && track;
  cv.style.display = on ? "block" : "none";
  cv.classList.toggle("big", opt.big);
+ cv.classList.toggle("two", TWO);
  if (!on) return;
- const W = cv.clientWidth*devicePixelRatio; if (cv.width!==W) { cv.width=W; cv.height=W; }
+ // on a two-floor map, two panels side by side: upper, then lower
+ const W = Math.round(cv.clientWidth*devicePixelRatio), H = TWO ? Math.round(W/2) : W;
+ if (cv.width!==W || cv.height!==H) { cv.width=W; cv.height=H; }
+ const PW = TWO ? W/2 : W;
  const T = track, n = T.players.length;
  const fi = Math.max(0, vid.currentTime*T.rate/T.step), i0 = Math.min(Math.floor(fi), T.frames.length-1), i1 = Math.min(i0+1, T.frames.length-1), fr = fi-Math.floor(fi);
  const A = T.frames[i0], B = T.frames[i1];
  const P = T.players.map((p,j)=>{
-  const k=4*j, alive = A[k+3]===1;
-  const f = (alive && B[k+3]===1) ? fr : 0;   // never slide a corpse
-  return {...p, x:(A[k]+(B[k]-A[k])*f)/10, y:(A[k+1]+(B[k+1]-A[k+1])*f)/10, yaw:lerpAng(A[k+2],B[k+2],f), alive, seen:A[k]!==0||A[k+1]!==0};
+  const k=4*j, alive = (A[k+3]&1)===1, low = (A[k+3]&2)!==0;
+  const f = (alive && (B[k+3]&1)===1 && ((B[k+3]&2)!==0)===low) ? fr : 0;   // never slide a corpse, or across floors
+  return {...p, x:(A[k]+(B[k]-A[k])*f)/10, y:(A[k+1]+(B[k+1]-A[k+1])*f)/10, yaw:lerpAng(A[k+2],B[k+2],f), alive, low, seen:A[k]!==0||A[k+1]!==0};
  });
  const me = P.find(p=>p.self);
  // view: 2400 world units across around him, or the whole radar image
  const span = opt.follow && me ? 2400/(D.scale||5) : Math.max(radarImg.width,1024);
  const ox = opt.follow && me ? me.x-span/2 : 0, oy = opt.follow && me ? me.y-span/2 : 0;
- const s = cv.width/span, X = x=>(x-ox)*s, Y = y=>(y-oy)*s, u = cv.width/170;
+ const s = PW/span, X = x=>(x-ox)*s, Y = y=>(y-oy)*s, u = PW/170;
  cx.clearRect(0,0,cv.width,cv.height);
- cx.save(); cx.globalAlpha=.85; cx.drawImage(radarImg, -ox*s, -oy*s, radarImg.width*s, radarImg.height*s); cx.restore();
- const t = vid.currentTime;
+ const t = vid.currentTime, mySide = me ? me.side : "";
+ for (let floor=0; floor<(TWO?2:1); floor++) {
+ cx.save(); cx.beginPath(); cx.rect(floor*PW,0,PW,H); cx.clip(); cx.translate(floor*PW,0);
+ const img = floor ? lowerImg : radarImg;
+ cx.save(); cx.globalAlpha=.85; cx.drawImage(img, -ox*s, -oy*s, img.width*s, img.height*s); cx.restore();
  for (const g of T.utility||[]) {
-  if (t<g.from || t>g.to) continue;
+  if (t<g.from || t>g.to || (TWO && !!g.low!==!!floor)) continue;
   cx.beginPath(); cx.arc(X(g.x),Y(g.y),Math.max(g.r*s,3*u),0,7);
   cx.fillStyle = g.kind==="smoke" ? "rgba(210,210,210,.55)" : "rgba(255,105,40,.5)"; cx.fill();
  }
- const mySide = me ? me.side : "";
  for (const p of P) {
-  if (!p.seen || (!opt.enemies && p.side!==mySide)) continue;
+  if (!p.seen || (!opt.enemies && p.side!==mySide) || (TWO && p.low!==!!floor)) continue;
   const x=X(p.x), y=Y(p.y), c=COL[p.side]||"#aaa";
   if (!p.alive) {   // dead: an X where they fell
    cx.strokeStyle=c; cx.globalAlpha=.8; cx.lineWidth=1.4*u; const d=3*u;
@@ -788,6 +843,13 @@ function draw() {
   cx.beginPath(); cx.arc(x,y,(p.self?4.2:3.4)*u,0,7); cx.fillStyle=c; cx.fill();
   cx.lineWidth=(p.self?1.6:1)*u; cx.strokeStyle=p.self?"#fff":"#111"; cx.stroke();
  }
+ if (TWO) {
+  cx.font = (7*u)+"px sans-serif"; cx.fillStyle = "#ddd"; cx.strokeStyle = "#111"; cx.lineWidth = 2*u;
+  const label = floor ? "Lower" : "Upper"; cx.strokeText(label, 5*u, 11*u); cx.fillText(label, 5*u, 11*u);
+ }
+ cx.restore();
+ }
+ if (TWO) { cx.fillStyle = "rgba(255,255,255,.25)"; cx.fillRect(PW-1, 0, 2, H); }
 }
 // ---- keys: spans of video seconds per key, lit while the video is inside one ----
 const keysEl = document.getElementById("keys"), keyEls = [...keysEl.querySelectorAll(".k")], wasd = document.getElementById("kWASD");
@@ -800,7 +862,9 @@ function drawKeys() {
  for (const e of keyEls) e.classList.toggle("down", down(e.dataset.k,t));
  const inferred = track.keySource==="inferred";
  wasd.classList.toggle("air", inferred && down("air",t));
- document.getElementById("kSrc").textContent = inferred ? "keys from movement" : "keys recorded";
+ // Real keys need no caption; worked-out ones (a FACEIT folder parsed before
+ // schema 1.7) are guesses, and say so.
+ document.getElementById("kSrc").textContent = inferred ? "keys from movement" : "";
 }
 (function loop(){ if (track && !vid.paused) { if (opt.radar) draw(); if (opt.keys) drawKeys(); showPos(); } requestAnimationFrame(loop); })();
 vid.addEventListener("seeked", ()=>{ draw(); drawKeys(); showPos(); }); vid.addEventListener("loadeddata", ()=>{ draw(); drawKeys(); showPos(); });

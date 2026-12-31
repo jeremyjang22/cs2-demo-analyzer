@@ -24,8 +24,9 @@ type povTrack struct {
 	Rate    float64       `json:"rate"`
 	Players []trackPlayer `json:"players"`
 	// Frames[i] holds, for each player in order, x and y in tenths of a radar
-	// pixel, yaw in degrees, and 1 alive / 0 dead. A dead player stays at the
-	// last place they were alive: the collector's corpse rows are frozen there.
+	// pixel, yaw in degrees, and a state: bit 1 alive, bit 2 on the lower
+	// floor of a two-floor map. A dead player stays at the last place they
+	// were alive: the collector's corpse rows are frozen there.
 	Frames  [][]int32   `json:"frames"`
 	Utility []trackUtil `json:"utility"`
 	// Keys is when each of the player's keys is down, in video seconds (see
@@ -50,6 +51,7 @@ type trackUtil struct {
 	From   float64 `json:"from"`
 	To     float64 `json:"to"`
 	Thrown string  `json:"side"`
+	Low    bool    `json:"low,omitempty"` // on the lower floor
 }
 
 // povClip is one recorded clip: where its video is and which ticks it spans.
@@ -67,9 +69,13 @@ type povPath struct {
 	// Pts is x, y pairs in tenths of a radar pixel, every pathStep ticks
 	// from freeze end until he died or the round ended.
 	Pts []int32 `json:"pts"`
+	// Low lists the points (by index into the x, y pairs) on the lower floor
+	// of a two-floor map. Empty on a map with one.
+	Low []int32 `json:"low,omitempty"`
 	// Kills is, for each enemy he killed, where he stood and where they fell:
-	// x, y, victim x, victim y, in tenths of a radar pixel.
-	Kills [][4]int32 `json:"kills,omitempty"`
+	// x, y, victim x, victim y in tenths of a radar pixel, then 1 if he and
+	// 1 if they were on the lower floor.
+	Kills [][6]int32 `json:"kills,omitempty"`
 }
 
 // radarSink keeps, for the rounds that have a clip, the samples the radar
@@ -112,6 +118,9 @@ func (s *radarSink) path(r *collector.Round, byPlayer map[uint64][]collector.Pla
 		if !row.IsAlive {
 			break
 		}
+		if s.rd.low(row.Z) {
+			p.Low = append(p.Low, int32(len(p.Pts)/2))
+		}
 		x, y := s.tenths(row)
 		p.Pts = append(p.Pts, x, y)
 	}
@@ -126,7 +135,7 @@ func (s *radarSink) path(r *collector.Round, byPlayer map[uint64][]collector.Pla
 		}
 		x, y := s.tenths(me)
 		vx, vy := s.tenths(them)
-		p.Kills = append(p.Kills, [4]int32{x, y, vx, vy})
+		p.Kills = append(p.Kills, [6]int32{x, y, vx, vy, b01(s.rd.low(me.Z)), b01(s.rd.low(them.Z))})
 	}
 	if len(p.Pts) == 0 {
 		return nil
@@ -135,6 +144,13 @@ func (s *radarSink) path(r *collector.Round, byPlayer map[uint64][]collector.Pla
 }
 
 func (s *radarSink) Close() error { return nil }
+
+func b01(v bool) int32 {
+	if v {
+		return 1
+	}
+	return 0
+}
 
 func (s *radarSink) Round(r *collector.Round) error {
 	byPlayer := map[uint64][]collector.PlayerTick{}
@@ -170,11 +186,8 @@ func (s *radarSink) Round(r *collector.Round) error {
 				continue
 			}
 			x, y := s.tenths(p)
-			alive := int32(0)
-			if p.IsAlive {
-				alive = 1
-			}
-			f = append(f, x, y, int32(math.Round(float64(p.Yaw))), alive)
+			state := b01(p.IsAlive) | b01(s.rd.low(p.Z))<<1
+			f = append(f, x, y, int32(math.Round(float64(p.Yaw))), state)
 		}
 		tr.Frames = append(tr.Frames, f)
 	}
@@ -195,7 +208,7 @@ func (s *radarSink) Round(r *collector.Round) error {
 		if u.Kind != collector.UtilSmoke {
 			kind = "fire"
 		}
-		tr.Utility = append(tr.Utility, trackUtil{Kind: kind, X: x, Y: y, R: rad / s.rd.Scale, From: from, To: to, Thrown: teamSide(u.ThrowerTeam)})
+		tr.Utility = append(tr.Utility, trackUtil{Kind: kind, X: x, Y: y, R: rad / s.rd.Scale, From: from, To: to, Thrown: teamSide(u.ThrowerTeam), Low: s.rd.low(u.Z)})
 	}
 	var mine []collector.PlayerTick
 	for _, t := range byPlayer[s.self] {
