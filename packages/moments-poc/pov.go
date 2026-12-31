@@ -308,7 +308,18 @@ video { width:100%; background:#000; border-radius:6px; display:block; aspect-ra
 #keys .k.down { background:#efefef; color:#111; border-color:#efefef; }
 #keys .grid.air .k:not(.down) { opacity:.35; }
 #keys .mods { display:grid; grid-template-columns:repeat(3,5.2cqw); grid-auto-rows:2.4cqw; gap:.35cqw; }
-#keys .mouse { display:grid; grid-template-columns:repeat(2,3.6cqw); grid-auto-rows:2.4cqw; gap:.35cqw; }
+/* the mouse: its two buttons light like the keys; the body is outline only */
+#keys .mouse { width:4.9cqw; height:7.15cqw; overflow:visible; }
+#keys .mouse .body { fill:rgba(15,15,15,.6); stroke:rgba(255,255,255,.28); stroke-width:1; }
+#keys .mouse .k { fill:rgba(15,15,15,.6); stroke:rgba(255,255,255,.28); stroke-width:1; }
+#keys .mouse .k.down { fill:#efefef; stroke:#efefef; }
+#keys .mouse .wheel { fill:rgba(255,255,255,.35); }
+.playctl { display:flex; gap:6px; align-items:center; margin-top:8px; flex-wrap:wrap; }
+.playctl > span { color:var(--muted); font-size:12px; margin-right:2px; }
+.playctl .sep { width:10px; }
+#pos { font-variant-numeric:tabular-nums; color:var(--muted); font-size:12px; margin-left:4px; }
+.hint { margin-left:auto; color:var(--muted); font-size:11px; white-space:nowrap; }
+.hint kbd { display:inline-block; min-width:16px; padding:0 4px; margin:0 1px; border:1px solid var(--line); border-bottom-width:2px; border-radius:4px; background:var(--chip); color:var(--text); font:inherit; text-align:center; }
 #keys .src { position:absolute; left:0; right:0; top:100%; margin-top:.4cqw; text-align:center; color:#cfcfcf; font-size:.9cqw; text-shadow:0 0 3px #000; white-space:nowrap; }
 /* pointer-events none: the video's own controls stay usable underneath */
 #radar { position:absolute; left:12px; top:12px; width:27%; aspect-ratio:1; border-radius:6px; pointer-events:none; background:rgba(10,10,10,.55); display:none; }
@@ -351,9 +362,14 @@ video { width:100%; background:#000; border-radius:6px; display:block; aspect-ra
   <div class="stage"><video id="vid" controls preload="metadata"></video><canvas id="radar"></canvas>
    <div id="keys"><div class="grid" id="kWASD"><div></div><div class="k" data-k="w">W</div><div></div><div class="k" data-k="a">A</div><div class="k" data-k="s">S</div><div class="k" data-k="d">D</div></div>
     <div class="mods"><div class="k" data-k="walk">Walk</div><div class="k" data-k="crouch">Crouch</div><div class="k" data-k="jump">Jump</div></div>
-    <div class="mouse"><div class="k" data-k="left" title="left mouse: fire, throw">Left</div><div class="k" data-k="right" title="right mouse: scope, knife stab, silencer, underhand throw">Right</div></div>
+    <svg class="mouse" viewBox="0 0 40 58" aria-label="mouse buttons"><path class="body" d="M2 26 H38 V39 A18 18 0 0 1 2 39 Z"/><path class="k" data-k="left" d="M19 2.1 A18 18 0 0 0 2 20 V24 H19 Z"/><path class="k" data-k="right" d="M21 2.1 A18 18 0 0 1 38 20 V24 H21 Z"/><rect class="wheel" x="18.6" y="7" width="2.8" height="9" rx="1.4"/></svg>
     <div class="src" id="kSrc"></div></div></div>
   <div class="overlayctl" id="overlayCtl"><span>Overlay</span></div>
+  <div class="playctl" id="playCtl"><span>Speed</span><span id="speeds"></span><span class="sep"></span>
+   <button class="chip" id="frameBack" title="pause and step back one frame (,)">◀ Frame</button>
+   <button class="chip" id="frameFwd" title="pause and step forward one frame (.)">Frame ▶</button>
+   <span id="pos"></span>
+   <span class="hint"><kbd>,</kbd><kbd>.</kbd> frame <kbd>[</kbd><kbd>]</kbd> speed <kbd>space</kbd> play</span></div>
   <div class="now" id="now"><span class="muted">Pick a round below, or Play filtered.</span></div>
   <div class="controls">
    <button class="chip" id="playAll">▶ Play filtered</button>
@@ -725,7 +741,7 @@ for (const [k,label,title] of [["keys","Keys","the keys he is pressing: from the
 }
 const COL = {T:"#e8a93a", CT:"#5fa8ef"};
 let track = null;
-function setTrack(r){ track = r && D.tracks ? D.tracks[r.key] : null; draw(); drawKeys(); }
+function setTrack(r){ track = r && D.tracks ? D.tracks[r.key] : null; draw(); drawKeys(); if (typeof showPos === "function") showPos(); }
 function lerpAng(a,b,f){ let d=((b-a+540)%360)-180; return a+d*f; }
 function draw() {
  const on = opt.radar && track;
@@ -786,8 +802,67 @@ function drawKeys() {
  wasd.classList.toggle("air", inferred && down("air",t));
  document.getElementById("kSrc").textContent = inferred ? "keys from movement" : "keys recorded";
 }
-(function loop(){ if (track && !vid.paused) { if (opt.radar) draw(); if (opt.keys) drawKeys(); } requestAnimationFrame(loop); })();
-vid.addEventListener("seeked", ()=>{ draw(); drawKeys(); }); vid.addEventListener("loadeddata", ()=>{ draw(); drawKeys(); });
+(function loop(){ if (track && !vid.paused) { if (opt.radar) draw(); if (opt.keys) drawKeys(); showPos(); } requestAnimationFrame(loop); })();
+vid.addEventListener("seeked", ()=>{ draw(); drawKeys(); showPos(); }); vid.addEventListener("loadeddata", ()=>{ draw(); drawKeys(); showPos(); });
+
+// ---- speed and frame stepping ----
+// The browser resets playbackRate to defaultPlaybackRate whenever a new clip
+// loads, which is every round here, so the choice lives in defaultPlaybackRate
+// (and localStorage) rather than being set once.
+const SPEEDS = [0.25, 0.5, 1, 2];
+// Every clip is 60 fps: clip-list's -fps default, and what ffprobe reports.
+const FPS = 60;
+let speed = +localStorage.getItem("povSpeed") || 1;
+if (!SPEEDS.includes(speed)) speed = 1;
+const speedBtns = SPEEDS.map(v=>{
+ const b = document.createElement("button"); b.className = "chip"; b.textContent = v+"×";
+ b.title = v===1 ? "normal speed" : (v<1 ? "slow motion: " : "fast: ")+v+"×";
+ b.onclick = ()=>setSpeed(v);
+ document.getElementById("speeds").appendChild(b); return b;
+});
+function setSpeed(v) {
+ speed = v; vid.defaultPlaybackRate = v; vid.playbackRate = v;
+ localStorage.setItem("povSpeed", v);
+ speedBtns.forEach((b,i)=>b.classList.toggle("on", SPEEDS[i]===v));
+}
+setSpeed(speed);
+vid.addEventListener("loadedmetadata", ()=>{ vid.playbackRate = speed; });
+// stepFrame lands in the middle of a frame, not on its edge, so the browser
+// shows that frame rather than either neighbour.
+function stepFrame(dir) {
+ if (!vid.src) return;
+ vid.pause();
+ const n = Math.floor(vid.currentTime*FPS + 1e-3) + dir;
+ vid.currentTime = Math.max(0, Math.min(vid.duration||Infinity, (n+0.5)/FPS));
+ showPos(); // currentTime is the new position at once; seeked comes later
+}
+document.getElementById("frameBack").onclick = ()=>stepFrame(-1);
+document.getElementById("frameFwd").onclick = ()=>stepFrame(1);
+// showPos: where the video is, in clip time and in the demo's own ticks.
+function showPos() {
+ const el = document.getElementById("pos");
+ if (!track || !vid.src) { el.textContent = ""; return; }
+ const t = vid.currentTime, tick = track.start + Math.round(t*track.rate);
+ el.textContent = t.toFixed(2)+" s · frame "+Math.floor(t*FPS+1e-3)+" · tick "+tick;
+}
+document.addEventListener("keydown", e=>{
+ if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+ const i = SPEEDS.indexOf(speed);
+ switch (e.key) {
+  case ",": stepFrame(-1); break;
+  case ".": stepFrame(1); break;
+  case "[": setSpeed(SPEEDS[Math.max(0,i-1)]); break;
+  case "]": setSpeed(SPEEDS[Math.min(SPEEDS.length-1,i+1)]); break;
+  case " ":
+   // The video's own controls already toggle on space; everywhere else,
+   // including a button just clicked, space means play / pause here.
+   if (e.target === vid) return;
+   if (vid.src) vid.paused ? vid.play() : vid.pause();
+   break;
+  default: return;
+ }
+ e.preventDefault();
+});
 window.addEventListener("resize", draw);
 // #r=<demo>/<round>&t=<seconds> opens that round paused at that moment: a
 // link to one moment of one clip.
