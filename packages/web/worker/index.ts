@@ -17,7 +17,7 @@
  * every payload request carries the session, and access.ts decides.
  */
 
-import { cacheControl, canOpen, demoOfKey, isListed, prosViewers, type Access, type Viewer } from "./access";
+import { cacheControl, canOpen, demoOfKey, indexFor, parseIndex, prosViewers, type Index, type Viewer } from "./access";
 import { viewerOf } from "./session";
 
 interface Env {
@@ -115,12 +115,12 @@ async function serveDemo(request: Request, url: URL, env: Env): Promise<Response
 
   const key = decodeURIComponent(url.pathname.slice(1));
   const id = await viewerOf(request.headers.get("cookie"), env.SESSION_KEY);
-  const [entries, pros] = await Promise.all([readIndex(env.DEMOS), readProsViewers(env.DEMOS, id)]);
+  const [index, pros] = await Promise.all([readIndex(env.DEMOS), readProsViewers(env.DEMOS, id)]);
+  const entries = index.demos;
   const viewer: Viewer | null = id === null ? null : { id, pros };
 
   if (key === "data/index.json") {
-    const demos = entries.filter((e) => isListed(e, viewer));
-    return new Response(JSON.stringify({ demos }), {
+    return new Response(JSON.stringify(indexFor(index, viewer)), {
       headers: {
         "content-type": "application/json; charset=utf-8",
         // Different for every viewer, and changes the moment they sign in or
@@ -167,24 +167,21 @@ async function serveDemo(request: Request, url: URL, env: Env): Promise<Response
 }
 
 /**
- * Every published demo with its access fields. Read on each request rather
- * than cached in the isolate: it is a few kilobytes, and a cached copy would
- * keep serving a demo for minutes after it was made private.
+ * Every published demo with its access fields, and the pro catalogue. Read on
+ * each request rather than cached in the isolate: it is a few kilobytes, and
+ * a cached copy would keep serving a demo for minutes after it was made
+ * private.
  *
- * No index, or one that does not parse, is an empty list - every demo then
- * reads as unpublished, which is the closed way to fail.
+ * No index, or one that does not parse, is empty - every demo then reads as
+ * unpublished, which is the closed way to fail.
  */
-async function readIndex(bucket: R2Bucket): Promise<(Access & Record<string, unknown>)[]> {
+async function readIndex(bucket: R2Bucket): Promise<Index> {
   const object = await bucket.get("data/index.json");
-  if (object === null) return [];
+  if (object === null) return parseIndex(null);
   try {
-    const parsed = (await object.json()) as { demos?: unknown };
-    return Array.isArray(parsed.demos)
-      ? parsed.demos.filter((d): d is Access & Record<string, unknown> =>
-        typeof d === "object" && d !== null && typeof (d as Access).name === "string")
-      : [];
+    return parseIndex(await object.json());
   } catch {
-    return [];
+    return parseIndex(null);
   }
 }
 

@@ -9,8 +9,9 @@ import {
   type Filters, type Sort, type Subject,
 } from "../demoTable";
 import { loadIndex, reloadIndex, type DemoSummary } from "../payload";
-import { demoLabel, PROS } from "../pros";
+import { demoLabel } from "../pros";
 import { PROS_HREF } from "../route";
+import { usePros } from "../usePros";
 import { useMe } from "../useMe";
 
 /**
@@ -65,6 +66,7 @@ export default function Home() {
 }
 
 function YourDemos({ index, steamid }: { index: DemoSummary[]; steamid: string }) {
+  const hasPros = (usePros()?.length ?? 0) > 0;
   const subject: Subject = useMemo(() => ({ name: "You", ids: [steamid] }), [steamid]);
   const mine = useMemo(() => yourDemos(index, steamid), [index, steamid]);
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
@@ -90,7 +92,7 @@ function YourDemos({ index, steamid }: { index: DemoSummary[]; steamid: string }
         ) : (
           <p className="home-empty muted">
             None of the published demos include you yet.
-            {PROS.length > 0 && <> Meanwhile, <a href={PROS_HREF}>the pros' games</a> are open to you.</>}
+            {hasPros && <> Meanwhile, <a href={PROS_HREF}>the pros' games</a> are open to you.</>}
           </p>
         )}
       </section>
@@ -99,11 +101,12 @@ function YourDemos({ index, steamid }: { index: DemoSummary[]; steamid: string }
 }
 
 function Samples({ index }: { index: DemoSummary[] }) {
+  const pros = usePros() ?? [];
   const samples = useMemo(() => sampleDemos(index), [index]);
   const [sort, setSort] = useState<Sort | null>(null);
   // Each sample is seen through its own featured pro; with one subject per
   // table, a single shared one is the first sample's.
-  const subject = samples.length ? sampleSubject(samples[0]) : null;
+  const subject = useMemo(() => (samples.length ? sampleSubject(samples[0], pros) : null), [samples, pros]);
   const shown = useMemo(() => sortDemos(samples, sort, subject, demoLabel), [samples, sort, subject]);
 
   return (
@@ -115,7 +118,7 @@ function Samples({ index }: { index: DemoSummary[] }) {
       <div className="signin">
         <span>
           Sign in to see the games you've played, with your result, K/D/A and
-          ADR in each{PROS.length > 0 && <>, and the pros' games to study</>}.
+          ADR in each{pros.length > 0 && <>, and the pros' games to study</>}.
         </span>
         <a className="steam-btn" href={LOGIN_HREF}>Sign in through Steam</a>
       </div>

@@ -45,17 +45,16 @@ describe("declarationProblem", () => {
 
 describe("prosText", () => {
   it("says whose pages a processed game is on", () => {
-    expect(prosText(upload({ pros: ["m0nesy", "zywoo"] }), true)).toEqual({ text: "On the page of m0nesy, zywoo.", warn: false });
+    expect(prosText(upload({ pros: ["m0nesy", "zywoo"] }))).toEqual({ text: "On the page of m0nesy, zywoo.", warn: false });
   });
 
   it("warns when no listed pro played in it", () => {
-    expect(prosText(upload({ pros: [] }), true)?.warn).toBe(true);
-    expect(prosText(upload(), true)?.warn).toBe(true);
+    expect(prosText(upload({ pros: [] }))?.warn).toBe(true);
+    expect(prosText(upload())?.text).toContain("Pros tab");
   });
 
-  it("says nothing before processing, or with no catalogue to match", () => {
-    expect(prosText(upload({ status: "parsing" }), true)).toBeNull();
-    expect(prosText(upload({ pros: [] }), false)).toBeNull();
+  it("says nothing before processing", () => {
+    expect(prosText(upload({ status: "parsing" }))).toBeNull();
   });
 });
 

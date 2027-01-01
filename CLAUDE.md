@@ -50,7 +50,7 @@ notebook.
 | `packages/export/` | Go. The build itself: a demo (or a CSV folder) to `movement.json` + `analytics.json`. What both commands below run. |
 | `packages/demo-export/` | Go. A demo to the web app in one step from a terminal: the build, `info.json`, optionally published. |
 | `packages/worker/`, `packages/demo-worker/` | Go. Processes uploads: claims jobs from the queue, builds each in a child process, publishes it. On the owner's PC at login. See `docs/demo-worker.md`. |
-| `packages/catalog/` | Go. The list of demos the site shows: a `demos` row each in Postgres, and `data/index.json` generated from the rows. Ports `index-demos`' measured fields; `testdata/` pins the two languages together. |
+| `packages/catalog/` | Go. The list of demos the site shows: a `demos` row each in Postgres, and `data/index.json` generated from the rows - with the pro catalogue (`pros`, `pro_accounts`) beside them. Ports `index-demos`' measured fields; `testdata/` pins the two languages together. |
 | `packages/demo-catalog/` | Go. Command-line wrapper around catalog: list, put, set, unlist, publish, and roles (`grant`, `revoke`, `members`). |
 | `packages/iam/` | Go. Who may do what: permissions (constants), roles (rows, four built in), grants - admin roles to email accounts, site roles to Steam accounts, never crossed. The API checks it on every request; `demo-catalog grant` makes the first owner. See `docs/admin.md`. |
 | `packages/store/` | Go. The R2 bucket through its S3 API. `envfile` beside it reads `packages/api/.env` for commands. |
@@ -164,12 +164,17 @@ npm run set-info -- --dates-from ../../data [--dry-run] [--force]
                                  #   download day, not the day it was played
 
 # --- the Pros section
-# A pro is an entry in packages/web/src/pros.json: a slug, a name, and EVERY
-# steamid they play on (pros pug on alternates). Which demos a pro is in is
-# worked out by index-demos from each roster - never tagged by hand - so a pro
-# match lands on every catalogued player's page from one export. Publish one
-# payload per demo: the starters view combines a set in the browser, so a
-# merged export is not needed for any filter.
+# A pro is a row in the `pros` table, with every Steam account they play on
+# in `pro_accounts` (pros pug on alternates): added and edited on the admin
+# dashboard's Pros tab (pros.manage), which republishes the index - no deploy.
+# The index carries the list beside the demos, and the site reads it from
+# there. Which demos a pro is in is worked out from each roster when the
+# index is generated - never tagged by hand - so a pro match lands on every
+# catalogued player's page from one export, and adding a pro lists the games
+# they were already in. Local dev has no database: index-demos reads
+# web/scripts/pros.local.json instead. Publish one payload per demo: the
+# starters view combines a set in the browser, so a merged export is not
+# needed for any filter.
 
 # --- web
 cd packages/web
@@ -271,7 +276,8 @@ in for Access, and the API refuses to start with it anywhere but localhost.
 Don't add CORS to `/admin/*`, read the `sid` cookie there, or forward site
 routes through the admin Worker: each undoes the separation. The pros' games
 are uploaded there, not on the site (`demos.add`, Demos tab): declared as they
-start and owned by nobody, they go through the same queue and worker.
+start and owned by nobody, they go through the same queue and worker. The
+pros themselves are added there too (`pros.manage`, Pros tab).
 
 **Who may do what is roles, checked on every request.** `packages/iam`:
 permissions are code constants, roles are rows, and the five built-in roles

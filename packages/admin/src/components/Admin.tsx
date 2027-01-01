@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import Columns, { BLUE } from "./Columns";
 import { AccessTab, DemosTab } from "./Manage";
+import { ProsTab } from "./ProsTab";
 import { RunnerTab, TelemetryTab } from "./Runner";
 import { Badge, DemoLink, dayLabel, Loaded, MeContext, Range, Tile, useAdmin, when, Who } from "./shared";
 import { adminGet, can, HttpError, SIGN_OUT_HREF, TZ, type AuditEntry, type Count, type Me, type Overview, type Person, type Usage } from "../api";
@@ -9,7 +10,7 @@ import { tabHref, TABS, type Tab } from "../route";
 
 const TAB_LABEL: Record<Tab, string> = {
   overview: "Overview", usage: "Usage", people: "People", runner: "Runner",
-  telemetry: "Telemetry", demos: "Demos", access: "Access", audit: "Audit log",
+  telemetry: "Telemetry", demos: "Demos", pros: "Pros", access: "Access", audit: "Audit log",
 };
 
 type MeState =
@@ -87,6 +88,7 @@ export default function Admin({ tab }: { tab: Tab }) {
         {tab === "runner" && <RunnerTab canRetry={can(me, "jobs.manage")} />}
         {tab === "telemetry" && <TelemetryTab />}
         {tab === "demos" && <DemosTab canEdit={can(me, "demos.manage")} canUpload={can(me, "demos.add")} />}
+        {tab === "pros" && <ProsTab canEdit={can(me, "pros.manage")} />}
         {tab === "access" && <AccessTab />}
         {tab === "audit" && <AuditTab />}
       </MeContext.Provider>
@@ -329,6 +331,13 @@ function describe(e: AuditEntry): string {
     case "role.update": return `changed role ${e.target}: ${(d.permissions as string[] | undefined)?.join(", ") || "no permissions"}`;
     case "role.delete": return `deleted role ${e.target}${d.members ? `, held by ${d.members}` : ""}`;
     case "job.retry": return `retried ${e.target} (${d.demo})`;
+    case "pro.add": return `added pro ${d.name} (${e.target})${d.team ? ` of ${d.team}` : ""}, accounts ${(d.steamids as string[] | undefined)?.join(", ")}`;
+    case "pro.remove": return `removed pro ${d.name} (${e.target})`;
+    case "pro.update":
+      return `changed pro ${e.target}: ${Object.entries(d).map(([k, v]) => {
+        const [a, b] = (v as [unknown, unknown]).map((x) => (Array.isArray(x) ? x.join(", ") : x));
+        return `${k} ${a === "" ? "—" : String(a)} → ${b === "" ? "—" : String(b)}`;
+      }).join("; ")}`;
     case "demo.update":
       return `changed ${e.target}: ${Object.entries(d).map(([k, v]) => {
         const [a, b] = v as [unknown, unknown];
@@ -354,7 +363,7 @@ function AuditTab() {
         };
         return (
           <section>
-            <h2 className="home-h2">Every change made to roles, demos and jobs</h2>
+            <h2 className="home-h2">Every change made to roles, demos, pros and jobs</h2>
             {all.length === 0 ? <p className="home-empty muted">Nothing has been changed yet.</p> : (
               <ol className="audit">
                 {all.map((e) => (

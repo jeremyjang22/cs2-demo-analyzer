@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cacheControl, canOpen, demoOfKey, isListed, prosViewers } from "./access";
+import { cacheControl, canOpen, demoOfKey, indexFor, isListed, parseIndex, prosViewers } from "./access";
 
 const ME = { id: "76561198230376396" };
 const SOMEONE = { id: "76561198000000000" };
@@ -141,5 +141,33 @@ describe("demoOfKey", () => {
       "other/nukepug/movement.json", "data/../movement.json"]) {
       expect(demoOfKey(key)).toBeNull();
     }
+  });
+});
+
+describe("parseIndex / indexFor", () => {
+  const stored = {
+    demos: [
+      { name: "sample", visibility: "public", sample: true, pros: ["m0nesy"] },
+      { name: "pug", visibility: "pros", pros: ["m0nesy"] },
+    ],
+    pros: [{ slug: "m0nesy", name: "m0NESY", steamids: ["76561198074762801"] }],
+  };
+
+  it("sends every viewer the pro catalogue, and only the demos they may see", () => {
+    const index = parseIndex(stored);
+    const out = indexFor(index, null);
+    expect(out.demos.map((d) => d.name)).toEqual(["sample"]);
+    expect(out.pros).toEqual(stored.pros);
+    expect(indexFor(index, INVITED).demos.map((d) => d.name)).toEqual(["sample", "pug"]);
+  });
+
+  it("reads an index from before the catalogue went in it, or none, as empty", () => {
+    expect(parseIndex({ demos: stored.demos }).pros).toEqual([]);
+    expect(parseIndex(null)).toEqual({ demos: [], pros: [] });
+    expect(parseIndex({ demos: "nonsense", pros: {} })).toEqual({ demos: [], pros: [] });
+  });
+
+  it("drops an entry with no name, which no access rule could be about", () => {
+    expect(parseIndex({ demos: [{ visibility: "public" }, ...stored.demos] }).demos).toHaveLength(2);
   });
 });

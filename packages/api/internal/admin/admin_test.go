@@ -78,7 +78,7 @@ const origin = "https://admin.example"
 const asHeader = "X-Test-As"
 
 // Against a migrated THROWAWAY database (TEST_DATABASE_URL): it deletes
-// demos, jobs, workers, people, roles and telemetry.
+// demos, jobs, workers, people, roles, the pros and telemetry.
 func setup(t *testing.T) (*pgxpool.Pool, http.Handler, *fakeBucket, *fakePublisher) {
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
@@ -93,7 +93,7 @@ func setup(t *testing.T) (*pgxpool.Pool, http.Handler, *fakeBucket, *fakePublish
 	for _, q := range []string{
 		`DELETE FROM jobs`, `DELETE FROM demos`, `DELETE FROM workers`, `DELETE FROM site_members`, `DELETE FROM admins`,
 		`DELETE FROM roles WHERE NOT builtin`, `DELETE FROM audit_log`, `DELETE FROM events`, `DELETE FROM api_metrics`,
-		`DELETE FROM users`,
+		`DELETE FROM users`, `DELETE FROM pros`,
 		`INSERT INTO users (steamid, display_name) VALUES (` + player + `, 'the player'), (` + watcher + `, 'watcher')`,
 	} {
 		if _, err := db.Exec(ctx, q); err != nil {

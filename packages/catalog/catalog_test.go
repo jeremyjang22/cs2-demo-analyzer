@@ -51,7 +51,7 @@ func TestEntryFollowsIndexDemos(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pros := Pros{"76561198074762801": "m0nesy", "76561198999999999": "m0nesy"}
+	pros := []Pro{{Slug: "m0nesy", Name: "m0NESY", SteamIDs: []string{"76561198074762801", "76561198999999999"}}}
 	b, err := Index([]Row{
 		{Demo: Demo{Name: "zeta", Visibility: "private", Owner: "76561198230376396"}, Summary: m.Summary},
 		{Demo: Demo{Name: "Alpha", Visibility: "public", Sample: true, Kind: "pug", Title: "A & B"}, Summary: m.Summary},
@@ -60,7 +60,9 @@ func TestEntryFollowsIndexDemos(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(b)
-	for _, want := range []string{`"A & B"`, `"pros": [` + "\n" + `        "m0nesy"`, `"kind": "unknown"`, `"sample": true`} {
+	for _, want := range []string{`"A & B"`, `"pros": [` + "\n" + `        "m0nesy"`, `"kind": "unknown"`, `"sample": true`,
+		// The catalogue itself, after the demos, for the site to read.
+		"],\n  \"pros\": [\n    {\n      \"slug\": \"m0nesy\",\n      \"name\": \"m0NESY\","} {
 		if !strings.Contains(text, want) {
 			t.Errorf("index lacks %s:\n%s", want, text)
 		}
@@ -115,12 +117,9 @@ func TestMatchesIndexDemos(t *testing.T) {
 	if dir == "" {
 		t.Skip("set CATALOG_DATA to a public/data folder with an index.json from index-demos")
 	}
-	pros, err := LoadPros(filepath.Join("..", "web", "src", "pros.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	var index struct {
 		Demos []json.RawMessage `json:"demos"`
+		Pros  []Pro             `json:"pros"`
 	}
 	if err := json.Unmarshal(read(t, filepath.Join(dir, "index.json")), &index); err != nil {
 		t.Fatal(err)
@@ -128,6 +127,8 @@ func TestMatchesIndexDemos(t *testing.T) {
 	if len(index.Demos) == 0 {
 		t.Fatal("the index lists no demos")
 	}
+	// The pros index-demos matched against, as it wrote them beside the demos.
+	pros := ProsOf(index.Pros)
 	for _, raw := range index.Demos {
 		var name struct{ Name string }
 		json.Unmarshal(raw, &name)

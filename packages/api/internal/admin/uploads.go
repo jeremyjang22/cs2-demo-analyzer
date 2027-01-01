@@ -66,20 +66,23 @@ func (s *Service) listUploads(w http.ResponseWriter, r *http.Request, by iam.Act
 		s.fail(w, "uploads", err)
 		return
 	}
+	catalogue, err := catalog.LoadPros(r.Context(), s.DB)
+	if err != nil {
+		s.fail(w, "uploads", err)
+		return
+	}
+	pros := catalog.ProsOf(catalogue)
 	rows := make([]UploadRow, len(list))
 	for i, u := range list {
 		rows[i] = UploadRow{Upload: u}
-		if u.Status == "ready" && s.Pros != nil {
-			rows[i].Pros = s.Pros.In(u.IDs)
+		if u.Status == "ready" {
+			rows[i].Pros = pros.In(u.IDs)
 		}
 	}
 	body := map[string]any{
 		"configured": s.Uploads.Store != nil,
 		"maxBytes":   s.Uploads.Cfg.MaxBytes,
 		"uploads":    rows,
-		// Without a catalogue nothing can be matched, and the page should not
-		// read an empty list as "no pro in this game".
-		"matchesPros": s.Pros != nil,
 	}
 	if online, err := s.Uploads.Online(r.Context()); err != nil {
 		s.Log.Warn("admin: worker status", "err", err)

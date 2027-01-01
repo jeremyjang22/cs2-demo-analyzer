@@ -1,7 +1,7 @@
 import SteamAuth from "./SteamAuth";
-import { PROS } from "../pros";
 import { HOME_HREF, PROS_HREF } from "../route";
 import { useMe } from "../useMe";
+import { usePros } from "../usePros";
 
 export type Section = "mine" | "pros";
 
@@ -19,6 +19,7 @@ export type Section = "mine" | "pros";
  */
 export default function NavBar({ active }: { active: Section }) {
   const auth = useMe();
+  const pros = usePros();
   const mineLabel = auth.status === "out" || auth.status === "down" ? "Sample" : "Your demos";
 
   const tab = (section: Section, href: string, label: string) => (
@@ -30,7 +31,7 @@ export default function NavBar({ active }: { active: Section }) {
       <a className="nav-brand" href={HOME_HREF}>CS2 Demo Analyzer</a>
       <div className="nav-tabs">
         {tab("mine", HOME_HREF, mineLabel)}
-        {PROS.length > 0 && tab("pros", PROS_HREF, "Pros")}
+        {(active === "pros" || (pros?.length ?? 0) > 0) && tab("pros", PROS_HREF, "Pros")}
       </div>
       <SteamAuth />
     </nav>

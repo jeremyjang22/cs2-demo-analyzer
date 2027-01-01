@@ -1,15 +1,15 @@
 /**
- * The pro catalog, and what the published demos hold for each pro.
+ * The pro catalogue, and what the published demos hold for each pro.
  *
- * pros.json is committed and edited by hand: a pro is a name and every Steam
- * account they play on, because pros pug on alternate accounts and a single
- * steamid would split their games. Which demos a pro appears in is NOT in the
- * catalog - index-demos.mjs works it out from each roster - so adding a demo
- * never means editing this file, and adding a pro here picks up every demo
- * they were already in.
+ * A pro is a name and every Steam account they play on, because pros pug on
+ * alternate accounts and a single steamid would split their games. The list
+ * is rows in the database, edited on the admin dashboard's Pros tab, and
+ * comes to the page inside data/index.json (payload.ts, loadPros). Which
+ * demos a pro appears in is NOT in the catalogue - the index works it out
+ * from each roster - so adding a pro picks up every demo they were already
+ * in, and adding a demo never means touching the catalogue.
  */
 
-import catalog from "./pros.json";
 import type { Me } from "./api";
 import type { DemoSummary } from "./payload";
 
@@ -20,10 +20,8 @@ export interface Pro {
   steamids: string[];
 }
 
-export const PROS: Pro[] = catalog.pros;
-
-export function proBySlug(slug: string | undefined): Pro | undefined {
-  return PROS.find((p) => p.slug === slug);
+export function proBySlug(pros: readonly Pro[], slug: string | undefined): Pro | undefined {
+  return pros.find((p) => p.slug === slug);
 }
 
 /**

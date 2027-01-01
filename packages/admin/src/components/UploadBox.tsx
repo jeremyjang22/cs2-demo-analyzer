@@ -50,7 +50,7 @@ export function UploadBox({ onReady }: { onReady: () => void }) {
           : <p className="hint">This server has no storage keys, so nothing can be uploaded (docs/uploads.md).</p>}
       </Loaded>
       {load.status === "ready" && load.data.uploads.length > 0 && (
-        <UploadRows list={load.data.uploads} online={load.data.processing?.online ?? true} matches={load.data.matchesPros ?? false} />
+        <UploadRows list={load.data.uploads} online={load.data.processing?.online ?? true}  />
       )}
     </section>
   );
@@ -148,7 +148,7 @@ function Progress({ stage }: { stage: Stage }) {
   );
 }
 
-function UploadRows({ list, online, matches }: { list: AdminUpload[]; online: boolean; matches: boolean }) {
+function UploadRows({ list, online }: { list: AdminUpload[]; online: boolean }) {
   return (
     <div className="table-wrap">
       <table className="demos">
@@ -157,7 +157,7 @@ function UploadRows({ list, online, matches }: { list: AdminUpload[]; online: bo
         </thead>
         <tbody>
           {list.map((u) => {
-            const pros = prosText(u, matches);
+            const pros = prosText(u);
             return (
               <tr key={u.id}>
                 <td>

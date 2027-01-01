@@ -5,23 +5,24 @@ import NavBar from "./NavBar";
 import {
   applyFilters, NO_FILTERS, proSubject, recordOf, sortDemos, type Filters, type Sort,
 } from "../demoTable";
-import { loadIndex, type DemoSummary } from "../payload";
-import { demoLabel, demosFor, facets, mapLabel, PROS, proBySlug, seesAllPros, type KindFilter } from "../pros";
+import { loadCatalogue, type DemoSummary } from "../payload";
+import { demoLabel, demosFor, facets, mapLabel, proBySlug, seesAllPros, type KindFilter, type Pro } from "../pros";
 import { LOGIN_HREF } from "../api";
 import { proHref, PROS_HREF, startersHref } from "../route";
 import { useMe } from "../useMe";
 
-function useIndex(): { demos: DemoSummary[] | null; error: string | null } {
-  const [demos, setDemos] = useState<DemoSummary[] | null>(null);
+/** The demos and the pro catalogue, which come together in the index. */
+function useIndex(): { demos: DemoSummary[] | null; pros: Pro[] | null; error: string | null } {
+  const [got, setGot] = useState<{ demos: DemoSummary[]; pros: Pro[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;
-    loadIndex()
-      .then((list) => !cancelled && setDemos(list))
+    loadCatalogue()
+      .then((c) => !cancelled && setGot(c))
       .catch((e: Error) => !cancelled && setError(e.message));
     return () => { cancelled = true; };
   }, []);
-  return { demos, error };
+  return { demos: got?.demos ?? null, pros: got?.pros ?? null, error };
 }
 
 function plural(n: number, one: string, many = `${one}s`): string {
@@ -80,7 +81,7 @@ export function ProsIndex() {
 }
 
 function ProsList() {
-  const { demos, error } = useIndex();
+  const { demos, pros, error } = useIndex();
 
   return (
     <div className="home">
@@ -95,7 +96,8 @@ function ProsList() {
       {!error && demos === null && <p className="home-empty muted">Loading…</p>}
 
       <div className="demo-grid">
-        {demos && PROS.map((pro) => {
+        {demos && pros?.length === 0 && <p className="home-empty muted">No pros are listed yet.</p>}
+        {demos && pros?.map((pro) => {
           const f = facets(demosFor(demos, pro.slug));
           return (
             <a key={pro.slug} className={`demo-card pro-card${f.total ? "" : " empty"}`} href={proHref(pro.slug)}>
@@ -138,8 +140,8 @@ export function ProPage(props: ProProps) {
 }
 
 function ProGames({ pro: slug, map: wantMap, kind: wantKind }: ProProps) {
-  const pro = proBySlug(slug);
-  const { demos, error } = useIndex();
+  const { demos, pros, error } = useIndex();
+  const pro = pros ? proBySlug(pros, slug) : undefined;
   const [filters, setFilters] = useState<Filters>({
     ...NO_FILTERS, map: wantMap ?? "", kind: wantKind && wantKind !== "all" ? wantKind : "",
   });
@@ -163,6 +165,14 @@ function ProGames({ pro: slug, map: wantMap, kind: wantKind }: ProProps) {
     return [...out.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
   }, [theirs, filters, sort, subject]);
 
+  if (!error && pros === null) {
+    return (
+      <div className="home pro-page">
+        <NavBar active="pros" />
+        <p className="home-empty muted">Loading…</p>
+      </div>
+    );
+  }
   if (!pro || !subject) {
     return (
       <div className="fatal">
