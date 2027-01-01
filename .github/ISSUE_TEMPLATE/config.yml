@@ -1,0 +1,3 @@
+# Every issue goes through the form, so none is opened without a problem, a
+# reason and a finish line. `gh issue create --body` still works for scripts.
+blank_issues_enabled: false

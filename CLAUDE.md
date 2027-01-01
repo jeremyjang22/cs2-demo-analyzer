@@ -352,6 +352,13 @@ statistic, compare it to a number you already know.
 
 ## Conventions
 
+- **An issue first, then the change.** Every change starts from a GitHub issue
+  that says what is wrong, why it needs fixing, and how we will know it is done
+  (the issue form asks for exactly that). Its PR says `Closes #n` for each issue
+  it finishes and explains how the change resolves each (the PR template asks).
+  A problem found in the middle of other work gets its own issue, not a quiet
+  fix inside an unrelated PR. The open work is the issue list, by milestone:
+  `gh issue list`. The repo is public - no Steam ids or emails in issues.
 - **Tests go on pure functions.** The canvas renderer and the parser event
   handlers are hard to test and mostly plumbing; the logic they call —
   `track.ts`, `effects.ts`, `stats.ts`, `timeline.ts`, the Go assembler — is

@@ -183,7 +183,6 @@ function ProGames({ pro: slug, map: wantMap, kind: wantKind, tab: wantTab }: Pro
         <h1 className="home-title">{pro.name}</h1>
         {pro.team && <p className="home-tag">{pro.team}</p>}
       </header>
-
       <Invitation />
 
       <div className="pro-tabs" role="tablist" aria-label={`${pro.name}'s page`}>
