@@ -80,6 +80,7 @@ code does not check would do nothing, so a row could only mislead.
 |---|---|---|
 | `dashboard.view` | admin | open the dashboard; read only |
 | `demos.manage` | admin | change any demo's visibility, owner, kind, event, date, title, sample |
+| `demos.add` | admin | upload demos from the dashboard - the pros' games - declared as they start |
 | `jobs.manage` | admin | retry processing that failed |
 | `members.manage` | admin | grant and revoke site roles on Steam accounts |
 | `admins.manage` | admin | grant and revoke admin roles on admin accounts |
@@ -95,7 +96,7 @@ in the code and rewritten into the `roles` table each time the API starts
 | Role | For | Holds |
 |---|---|---|
 | `owner` | admin | `*`: every admin permission, including ones added later |
-| `admin` | admin | everything except `roles.manage` |
+| `admin` | admin | everything except `roles.manage` (so `demos.add` too) |
 | `observer` | admin | `dashboard.view` |
 | `uploader` | site | `demos.upload` |
 | `pro-viewer` | site | `pros.view` |
@@ -197,7 +198,7 @@ add the address to the Access policy, unless the policy already lets them in
 | People | the site's Steam accounts: `users` ∪ `site_members`, with last activity from `events` and uploads from `demos` |
 | Runner | `workers` (online = reported in within `worker.LeaseFor`), `jobs` (timings from `steps`), job logs from R2 |
 | Telemetry | `api_metrics`, script errors from `events`, table sizes from `pg_class` |
-| Demos | `demos` with 30-day views; editing is `demo-catalog set` plus a republish |
+| Demos | `demos` with 30-day views; editing is `demo-catalog set` plus a republish; above it, for `demos.add`, the upload box and your uploads |
 | Access | admin accounts (`admins`, `admin_members`), Steam accounts with a site role (`site_members`), `roles`, the permission list |
 | Audit log | `audit_log`: every change made here or by `demo-catalog`'s role commands, by admin email |
 
@@ -208,6 +209,28 @@ cannot claim something that did not happen.
 only while the upload is still in `incoming/`, which the bucket keeps for
 seven days. After that the worker has nothing to fetch, and the page says the
 demo has to be uploaded again.
+
+**Uploading a pro's game** (Demos tab, `demos.add`). The site's Upload button
+makes a demo private to the Steam account that sent it; a pro's game belongs
+to no site account, so it is uploaded here instead, and declared as it
+starts: visibility (default `pros`), kind, date, event, title - the owner only
+for a `link` or `private` demo, which nobody could open without one. The row
+is made already declared, with `uploaded_by_admin` set and no owner, and its
+`demo.upload` audit entry goes in the same transaction. From there it is any
+upload: the browser PUTs the file to R2, the same queue and worker process
+it, and the publish keeps the declaration (`catalog.Publisher.Put`). Once it
+is ready its row says whose pages it is on - the pros in `pros.json` found in
+its roster - and warns when there are none: a game uploaded for a pro not yet
+in the catalogue lands on nobody's page. A sample is chosen afterwards, on
+the demo's row. A file already uploaded is the demo it already is: uploading
+it again does not re-declare it.
+
+Two things outside the code let the page send the file: its
+Content-Security-Policy allows `connect-src https://*.r2.cloudflarestorage.com`
+(`admin/worker/proxy.ts`), and each bucket's CORS lists the dashboard's
+origin (`web/r2-cors.json`, `r2-cors.staging.json`, applied with `wrangler r2
+bucket cors set` - deployment.md). Without the second, the PUT fails in the
+browser with "storage refused this page".
 
 **Demo edits** regenerate `data/index.json`, which needs the bucket keys and
 `pros.json`. The image carries a copy (`PROS_PATH`, Dockerfile), and a change

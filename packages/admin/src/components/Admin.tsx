@@ -86,7 +86,7 @@ export default function Admin({ tab }: { tab: Tab }) {
         {tab === "people" && <PeopleTab />}
         {tab === "runner" && <RunnerTab canRetry={can(me, "jobs.manage")} />}
         {tab === "telemetry" && <TelemetryTab />}
-        {tab === "demos" && <DemosTab canEdit={can(me, "demos.manage")} />}
+        {tab === "demos" && <DemosTab canEdit={can(me, "demos.manage")} canUpload={can(me, "demos.add")} />}
         {tab === "access" && <AccessTab />}
         {tab === "audit" && <AuditTab />}
       </MeContext.Provider>

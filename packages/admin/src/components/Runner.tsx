@@ -121,7 +121,7 @@ export function RunnerTab({ canRetry }: { canRetry: boolean }) {
                         {j.error && <div className="job-error">{j.error}</div>}
                       </td>
                       <td><Badge state={j.state} />{j.attempts > 1 && <span className="muted"> ×{j.attempts}</span>}</td>
-                      <td><Who steamid={j.uploader} name={j.uploaderName} /></td>
+                      <td>{j.uploaderAdmin ? <span title="uploaded from the dashboard">{j.uploaderAdmin}</span> : <Who steamid={j.uploader} name={j.uploaderName} />}</td>
                       <td className="num">{bytes(j.size)}</td>
                       <td className="num">{took(j)}</td>
                       <td title={when(j.finishedAt)}>{j.finishedAt ? ago(j.finishedAt) : j.state === "running" ? `on ${j.worker}` : "—"}</td>

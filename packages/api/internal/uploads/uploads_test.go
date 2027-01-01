@@ -11,6 +11,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jeremyjang22/cs2-demo-analyzer/packages/catalog"
+	"github.com/jeremyjang22/cs2-demo-analyzer/packages/iam"
 	"github.com/jeremyjang22/cs2-demo-analyzer/packages/store"
 )
 
@@ -133,22 +135,22 @@ func TestUploadFlow(t *testing.T) {
 	}
 
 	// Complete before the file arrives, then with the wrong size, then right.
-	if _, err := s.Complete(ctx, me, tk.Upload.ID); status(err) != http.StatusConflict {
+	if _, err := s.Complete(ctx, Uploader{SteamID: me}, tk.Upload.ID); status(err) != http.StatusConflict {
 		t.Errorf("not arrived: %v", err)
 	}
 	bucket.objects[store.IncomingKey(tk.Upload.ID)] = 999
-	if _, err := s.Complete(ctx, me, tk.Upload.ID); status(err) != http.StatusConflict {
+	if _, err := s.Complete(ctx, Uploader{SteamID: me}, tk.Upload.ID); status(err) != http.StatusConflict {
 		t.Errorf("short: %v", err)
 	}
-	if _, err := s.Complete(ctx, other, tk.Upload.ID); status(err) != http.StatusNotFound {
+	if _, err := s.Complete(ctx, Uploader{SteamID: other}, tk.Upload.ID); status(err) != http.StatusNotFound {
 		t.Errorf("someone else's upload: %v", err)
 	}
 	bucket.objects[store.IncomingKey(tk.Upload.ID)] = 1000
-	u, err := s.Complete(ctx, me, tk.Upload.ID)
+	u, err := s.Complete(ctx, Uploader{SteamID: me}, tk.Upload.ID)
 	if err != nil || u.Status != "queued" {
 		t.Fatalf("complete: %+v, %v", u, err)
 	}
-	if u, err := s.Complete(ctx, me, tk.Upload.ID); err != nil || u.Status != "queued" {
+	if u, err := s.Complete(ctx, Uploader{SteamID: me}, tk.Upload.ID); err != nil || u.Status != "queued" {
 		t.Errorf("second complete: %+v, %v", u, err)
 	}
 	var jobs int
@@ -183,7 +185,7 @@ func TestUploadFlow(t *testing.T) {
 		t.Errorf("over quota: %v", err)
 	}
 
-	list, err := s.List(ctx, me)
+	list, err := s.List(ctx, Uploader{SteamID: me})
 	if err != nil || len(list) != 3 || list[0].Name != "third" {
 		t.Errorf("list: %+v, %v", list, err)
 	}
@@ -208,6 +210,150 @@ func TestUploadFlow(t *testing.T) {
 		t.Error("allowed without storage")
 	}
 	if _, err := off.Start(ctx, me, Request{"x.dem", 1, sha("e")}); status(err) != http.StatusServiceUnavailable {
+		t.Errorf("unconfigured: %v", err)
+	}
+}
+
+func TestCheckDeclared(t *testing.T) {
+	for name, d := range map[string]catalog.Demo{
+		"pros":            {Visibility: "pros", Kind: "pug"},
+		"public, dated":   {Visibility: "public", Kind: "match", Date: "2026-12-30", Event: "BLAST"},
+		"private + owner": {Visibility: "private", Owner: "76561198230376396"},
+	} {
+		if err := CheckDeclared(d); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, d := range map[string]catalog.Demo{
+		"nobody can open it": {Visibility: "private"},
+		"link, no owner":     {Visibility: "link"},
+		"unknown visibility": {Visibility: "friends"},
+		"unknown kind":       {Visibility: "pros", Kind: "scrim"},
+		"bad date":           {Visibility: "pros", Date: "2026-13-01"},
+		"bad owner":          {Visibility: "private", Owner: "me"},
+	} {
+		var e *Error
+		if err := CheckDeclared(d); !errors.As(err, &e) || e.Status != http.StatusBadRequest {
+			t.Errorf("%s: %v, want a 400", name, err)
+		}
+	}
+}
+
+// An admin uploading a pro's game: declared at the start, owned by nobody,
+// audited with its row, and theirs alone to complete. Against a migrated
+// THROWAWAY database (TEST_DATABASE_URL): it deletes every demo.
+func TestAdminUploads(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("set TEST_DATABASE_URL to a migrated throwaway database")
+	}
+	ctx := context.Background()
+	db, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	const admin = "pros@example.com"
+	for _, q := range []string{
+		`DELETE FROM demos`,
+		`DELETE FROM audit_log WHERE action = 'demo.upload'`,
+		`INSERT INTO users (steamid, display_name) VALUES (76561198230376396, 'me') ON CONFLICT DO NOTHING`,
+		`INSERT INTO admins (email) VALUES ('pros@example.com') ON CONFLICT DO NOTHING`,
+	} {
+		if _, err := db.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bucket := &fakeStorage{objects: map[string]int64{}}
+	s := &Service{DB: db, Store: bucket, Cfg: Config{MaxBytes: 1 << 30, DailyLimit: 3, URLTTL: time.Hour}}
+	sha := func(c string) string { return strings.Repeat(c, 64) }
+	by := Uploader{Admin: admin}
+	audited := 0
+	audit := func(ctx context.Context, q iam.Querier, u Upload) error {
+		audited++
+		return iam.Audit(ctx, q, iam.Actor{Email: admin}, "demo.upload", u.Name, map[string]any{"visibility": u.Visibility})
+	}
+	status := func(err error) int {
+		var e *Error
+		if errors.As(err, &e) {
+			return e.Status
+		}
+		return 0
+	}
+
+	pro := catalog.Demo{Visibility: "pros", Kind: "pug", Date: "2026-12-30", Sample: true}
+	tk, err := s.StartDeclared(ctx, admin, Request{"m0nesy-pug.dem.zst", 500, sha("1")}, pro, audit)
+	if err != nil || tk.Duplicate || tk.URL == "" || tk.Upload.Name != "m0nesy-pug" {
+		t.Fatalf("start: %+v, %v", tk, err)
+	}
+	if tk.Upload.Visibility != "pros" || tk.Upload.Kind != "pug" || tk.Upload.Date != "2026-12-30" || audited != 1 {
+		t.Errorf("declared as %+v, audited %d times", tk.Upload, audited)
+	}
+	var steam *int64
+	var owner *int64
+	var byAdmin *string
+	var sample bool
+	db.QueryRow(ctx, `SELECT uploaded_by, uploaded_by_admin, owner, sample FROM demos WHERE id = $1::uuid`, tk.Upload.ID).
+		Scan(&steam, &byAdmin, &owner, &sample)
+	if steam != nil || byAdmin == nil || *byAdmin != admin || owner != nil || sample {
+		t.Errorf("row: uploaded_by %v, uploaded_by_admin %v, owner %v, sample %v: want the admin, nobody's, no sample", steam, byAdmin, owner, sample)
+	}
+	var entries int
+	db.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = 'demo.upload' AND target = 'm0nesy-pug' AND actor = $1`, admin).Scan(&entries)
+	if entries != 1 {
+		t.Errorf("%d audit entries, want 1", entries)
+	}
+
+	// Only the admin who started it completes it.
+	bucket.objects[store.IncomingKey(tk.Upload.ID)] = 500
+	if _, err := s.Complete(ctx, Uploader{SteamID: me}, tk.Upload.ID); status(err) != http.StatusNotFound {
+		t.Errorf("a site account completed an admin's upload: %v", err)
+	}
+	if _, err := s.Complete(ctx, Uploader{Admin: "else@example.com"}, tk.Upload.ID); status(err) != http.StatusNotFound {
+		t.Errorf("another admin completed it: %v", err)
+	}
+	if u, err := s.Complete(ctx, by, tk.Upload.ID); err != nil || u.Status != "queued" {
+		t.Errorf("complete: %+v, %v", u, err)
+	}
+	if list, err := s.List(ctx, by); err != nil || len(list) != 1 || list[0].Visibility != "pros" {
+		t.Errorf("list: %+v, %v", list, err)
+	}
+	if list, _ := s.List(ctx, Uploader{SteamID: me}); len(list) != 0 {
+		t.Errorf("the admin's upload is in a site account's list: %+v", list)
+	}
+
+	// A file already uploaded is the demo it already is, whoever sends it
+	// and whatever they declare: an admin does not re-declare someone's
+	// private game by uploading it again.
+	if _, err := db.Exec(ctx, `INSERT INTO demos (name, sha256, uploaded_by, owner) VALUES ('mine', $1, $2, $2)`, sha("2"), int64(me)); err != nil {
+		t.Fatal(err)
+	}
+	dup, err := s.StartDeclared(ctx, admin, Request{"mine.dem", 10, sha("2")}, pro, audit)
+	if err != nil || !dup.Duplicate || dup.URL != "" || dup.Upload.Name != "mine" || dup.Upload.Visibility != "private" || audited != 1 {
+		t.Errorf("duplicate: %+v, %v (audited %d)", dup, err, audited)
+	}
+
+	// A declaration nobody could open is refused before anything is made.
+	if _, err := s.StartDeclared(ctx, admin, Request{"x.dem", 10, sha("3")}, catalog.Demo{Visibility: "private"}, audit); status(err) != http.StatusBadRequest {
+		t.Errorf("private with no owner: %v", err)
+	}
+	// A failed audit entry takes the row with it.
+	failing := func(context.Context, iam.Querier, Upload) error { return errors.New("audit down") }
+	if _, err := s.StartDeclared(ctx, admin, Request{"y.dem", 10, sha("4")}, pro, failing); err == nil {
+		t.Error("started without its audit entry")
+	}
+	var left int
+	db.QueryRow(ctx, `SELECT count(*) FROM demos WHERE sha256 = $1`, sha("4")).Scan(&left)
+	if left != 0 {
+		t.Error("the row outlived its failed audit entry")
+	}
+	// One upload, one uploader.
+	if _, err := db.Exec(ctx, `UPDATE demos SET uploaded_by = $1 WHERE name = 'm0nesy-pug'`, int64(me)); err == nil {
+		t.Error("a demo took both a Steam and an admin uploader")
+	}
+	// Without a bucket, it says so.
+	off := &Service{DB: db, Cfg: s.Cfg}
+	if _, err := off.StartDeclared(ctx, admin, Request{"z.dem", 1, sha("5")}, pro, audit); status(err) != http.StatusServiceUnavailable {
 		t.Errorf("unconfigured: %v", err)
 	}
 }

@@ -151,6 +151,8 @@ export interface JobRow {
   demoStatus: string;
   uploader?: string;
   uploaderName?: string;
+  /** The admin account that uploaded it from the dashboard, instead of a Steam account. */
+  uploaderAdmin?: string;
   size: number;
   state: "queued" | "running" | "done" | "failed";
   attempts: number;
@@ -208,6 +210,8 @@ export interface DemoRow {
   ownerName?: string;
   uploader?: string;
   uploaderName?: string;
+  /** The admin account that uploaded it from the dashboard, instead of a Steam account. */
+  uploaderAdmin?: string;
   kind?: string;
   event?: string;
   date?: string;
@@ -220,6 +224,40 @@ export interface DemoRow {
   parsedAt?: string;
   views30d: number;
   visitors30d: number;
+}
+
+/** One of this admin's uploads from the dashboard (internal/admin/uploads.go). */
+export interface AdminUpload {
+  id: string;
+  name: string;
+  status: "uploading" | "queued" | "parsing" | "ready" | "failed";
+  filename: string;
+  size: number;
+  error?: string;
+  createdAt: string;
+  visibility: DemoRow["visibility"];
+  kind?: string;
+  date?: string;
+  /** Once ready: the pros the catalogue found in its roster, by slug. */
+  pros?: string[];
+}
+
+export interface UploadList {
+  /** False when the API has no bucket keys: nothing can be uploaded. */
+  configured: boolean;
+  maxBytes?: number;
+  uploads: AdminUpload[];
+  /** False when the API has no pro catalogue, so "no pro found" means nothing. */
+  matchesPros?: boolean;
+  processing?: { online: boolean };
+}
+
+/** The answer to starting an upload: where to PUT it, or the demo it already is. */
+export interface UploadTicket {
+  upload: AdminUpload;
+  url?: string;
+  expires?: string;
+  duplicate: boolean;
 }
 
 /** A demo's declaration as the API takes it: an info.json; "" clears a field. */

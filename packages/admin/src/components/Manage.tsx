@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Badge, DemoLink, Loaded, Note, useAdmin, when, Who } from "./shared";
 import { adminSend, type Access, type DemoChange, type DemoRow, type Role, type Scope } from "../api";
+import { UploadBox } from "./UploadBox";
 import { ago, bytes, count } from "../format";
 
 type Said = { text: string; error: boolean } | null;
@@ -9,15 +10,18 @@ type Said = { text: string; error: boolean } | null;
  * Every demo in the catalogue, and - for demos.manage - changing what one
  * declares: who may see it, whose it is, what it was. The same change as
  * `demo-catalog set`, with the same rules, and the site's index regenerated
- * so it shows at once.
+ * so it shows at once. For demos.add, the upload box for the pros' games
+ * sits above it.
  */
-export function DemosTab({ canEdit }: { canEdit: boolean }) {
+export function DemosTab({ canEdit, canUpload }: { canEdit: boolean; canUpload: boolean }) {
   const [load, reload] = useAdmin<{ demos: DemoRow[]; canEdit: boolean }>("/demos");
   const [editing, setEditing] = useState<string | null>(null);
   const [note, setNote] = useState<Said>(null);
   const [filter, setFilter] = useState("");
 
   return (
+    <>
+    {canUpload && <UploadBox onReady={reload} />}
     <Loaded load={load}>
       {({ demos, canEdit: serverCan }) => {
         const f = filter.trim().toLowerCase();
@@ -63,6 +67,7 @@ export function DemosTab({ canEdit }: { canEdit: boolean }) {
         );
       }}
     </Loaded>
+    </>
   );
 }
 
@@ -78,7 +83,8 @@ function DemoRowView({ d, edit, open, onToggle, onSaved }: {
       <tr>
         <td>
           {d.status === "ready" ? <DemoLink className="demo-label" name={d.name} /> : d.name}
-          <div className="muted small">{[d.map, d.rounds ? `${d.rounds} rounds` : "", d.title, d.event].filter(Boolean).join(" · ")}</div>
+          <div className="muted small">{[d.map, d.rounds ? `${d.rounds} rounds` : "", d.title, d.event,
+            d.uploaderAdmin && `uploaded by ${d.uploaderAdmin}`].filter(Boolean).join(" · ")}</div>
         </td>
         <td><Badge state={d.status} /></td>
         <td>{d.visibility}{d.sample && <span className="chip">sample</span>}</td>

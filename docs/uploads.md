@@ -54,6 +54,13 @@ PC today and on Northflank later, with no code change between the two.
 5. **Show.** The row on Your demos polls its status and opens when ready.
    Uploads are private to the uploader by default.
 
+**From the admin dashboard** (January 2027, #21). A pro's game belongs to
+no site account, so an admin with `demos.add` uploads it on the dashboard's
+Demos tab instead, declaring it as the upload starts - `pros` by default. The
+row records `uploaded_by_admin` (an email) in place of `uploaded_by`, never
+both, and has no owner; steps 2-5 are the same, and the worker publishes the
+declaration it finds on the row. `docs/admin.md` has the details.
+
 The worker only ever makes outbound connections (Postgres, R2). Nothing has to
 reach the PC: no open port, no tunnel. That is what makes "move it to the
 cloud" a deployment change.

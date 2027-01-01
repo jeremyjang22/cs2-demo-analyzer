@@ -176,9 +176,11 @@ npx wrangler r2 bucket cors set cs2-demo-payloads --file r2-cors.json
 npx wrangler r2 bucket lifecycle add cs2-demo-payloads abandoned-uploads incoming/ --expire-days 7
 ```
 
-`r2-cors.json` allows `PUT` from the deployed origin and from
-`localhost:5173`, and nothing else; a new domain goes in that file. (Set
-2026-11-26.)
+`r2-cors.json` allows `PUT` from the deployed site and the admin dashboard
+(which uploads the pros' games, docs/admin.md), and from their local dev
+servers, `localhost:5173` and `localhost:5180`; nothing else. A new domain
+goes in that file, and `r2-cors.staging.json` is the same for staging's
+bucket. (Set 2026-11-26; the dashboard's origins added January 2027.)
 
 ### 5. Repository configuration
 

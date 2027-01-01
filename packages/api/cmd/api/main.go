@@ -103,6 +103,9 @@ func run(log *slog.Logger) error {
 	// sign-in, and says uploads are unavailable rather than failing to start.
 	// The dashboard's retries, job logs and demo edits need it too.
 	srv.uploads = &uploads.Service{DB: pool, Cfg: cfg.Uploads}
+	// The dashboard uploads the pros' games through the same service; it
+	// refuses every upload while Store is nil, as the site's does.
+	srv.admin.Uploads = srv.uploads
 	if st, err := store.FromEnv(); err != nil {
 		log.Warn("uploads off", "why", err.Error())
 	} else {
@@ -116,6 +119,7 @@ func run(log *slog.Logger) error {
 			log.Warn("demo editing off", "why", err.Error())
 		} else {
 			srv.admin.Publisher = &catalog.Publisher{DB: pool, Store: st, Pros: pros, Log: io.Discard}
+			srv.admin.Pros = pros
 		}
 	}
 	// Left over from before the uploader role: say so rather than let
@@ -339,7 +343,7 @@ func (s *server) listUploads(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	list, err := s.uploads.List(r.Context(), sess.SteamID)
+	list, err := s.uploads.List(r.Context(), uploads.Uploader{SteamID: sess.SteamID})
 	if err != nil {
 		s.fail(w, "list uploads", err)
 		return
@@ -392,7 +396,7 @@ func (s *server) completeUpload(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	u, err := s.uploads.Complete(r.Context(), sess.SteamID, r.PathValue("id"))
+	u, err := s.uploads.Complete(r.Context(), uploads.Uploader{SteamID: sess.SteamID}, r.PathValue("id"))
 	if err != nil {
 		s.fail(w, "complete upload", err)
 		return
