@@ -164,17 +164,6 @@ CREATE TABLE workers (
     job_id     bigint
 );
 
--- RETIRED (December 2026): who may upload is now the 'uploader' role, in
--- site_members below; the migration that made the roles copied every row
--- across, and nothing reads this table any more. It is dropped by the NEXT
--- migration rather than that one, because the deploy migrates before the new
--- image rolls out and the old revision, still serving meanwhile, reads it.
-CREATE TABLE uploaders (
-    steamid   bigint      PRIMARY KEY,
-    note      text,
-    added_at  timestamptz NOT NULL DEFAULT now()
-);
-
 -- Who may do what (packages/iam). There are two kinds of account, and they
 -- never overlap: ADMIN accounts are email addresses, signed in to the admin
 -- dashboard through Cloudflare Access; SITE accounts are Steam accounts,
@@ -209,7 +198,8 @@ CREATE TABLE roles (
 
 -- Steam accounts holding site roles. Not a reference to users, so someone
 -- can be granted a role before they have ever signed in - inviting an
--- uploader by steamid, as the uploaders table allowed. Asked on every
+-- uploader by steamid, as the old uploaders table (dropped January 2027)
+-- allowed. Asked on every
 -- request rather than cached, so a revoke takes effect at once.
 CREATE TABLE site_members (
     steamid    bigint      NOT NULL,

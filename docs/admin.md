@@ -148,9 +148,9 @@ holds the database URL could already do anything.
 
 The `uploaders` table became the `uploader` site role in migration
 `*_iam_telemetry`. Every row was copied into `site_members`. The table itself
-stays one more release, unread, because the deploy migrates before the new
-image rolls out and the old revision reads it meanwhile. Drop it in the next
-migration.
+stayed one more release, unread, because the deploy migrates before the new
+image rolls out and the old revision read it meanwhile; `*_drop_uploaders`
+dropped it in January 2027 (#6).
 
 ## Setting it up
 

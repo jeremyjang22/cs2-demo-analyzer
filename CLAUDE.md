@@ -277,9 +277,8 @@ are rewritten from the code at each API start (so edit them in
 `iam/permissions.go`, never in the table). Every role and permission is for
 one kind of account - admin (email) or site (Steam) - and foreign keys hold
 grants to that. Nobody can grant more than they hold, and the last owner
-cannot be removed. The upload allowlist is the `uploader` site role; the old
-`uploaders` table is unread and is dropped in the migration after
-`*_iam_telemetry`. A new admin endpoint goes through `guard` with the one
+cannot be removed. The upload allowlist is the `uploader` site role (the old
+`uploaders` table was dropped in January 2027). A new admin endpoint goes through `guard` with the one
 permission it needs, and writes its `iam.Audit` entry in the same
 transaction as the change. `docs/admin.md`.
 
