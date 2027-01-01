@@ -111,6 +111,22 @@ export function prosViewers(doc: unknown): Set<string> {
 }
 
 /**
+ * How long a browser may keep a demo's file without asking again.
+ *
+ * A sample is open to everyone and stays so, so any cache may keep it for an
+ * hour. Anything else someone can lose - a pro-viewer role revoked, a demo
+ * made private - and with max-age the browser went on showing it from its
+ * own copy for the rest of the hour without asking (seen on staging: a
+ * revoked account still opened a pros demo). So: `private, no-cache`, the
+ * browser asks every time and canOpen runs again; an unchanged file answers
+ * 304 from its etag, a round trip rather than the payload. A page already
+ * open keeps what it loaded - nothing can take that back.
+ */
+export function cacheControl(entry: Access | undefined): string {
+  return entry && signedOutMay(entry) ? "public, max-age=3600, must-revalidate" : "private, no-cache";
+}
+
+/**
  * The demo an R2 key belongs to: "data/nukepug/movement.json" → "nukepug".
  * Null for anything that is not a file inside a demo's folder - the index
  * itself, or a path with no folder - which the caller must treat as its own

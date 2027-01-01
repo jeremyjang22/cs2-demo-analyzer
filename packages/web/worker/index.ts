@@ -17,7 +17,7 @@
  * every payload request carries the session, and access.ts decides.
  */
 
-import { canOpen, demoOfKey, isListed, prosViewers, signedOutMay, type Access, type Viewer } from "./access";
+import { cacheControl, canOpen, demoOfKey, isListed, prosViewers, type Access, type Viewer } from "./access";
 import { viewerOf } from "./session";
 
 interface Env {
@@ -148,14 +148,12 @@ async function serveDemo(request: Request, url: URL, env: Env): Promise<Response
   const headers = new Headers();
   object.writeHttpMetadata(headers);
   headers.set("etag", object.httpEtag);
-  // A payload is rewritten only when its demo is re-exported, and the etag
-  // catches that. An hour of browser cache plus revalidation keeps a re-export
-  // from being invisible while still not refetching megabytes on every load.
+  // The etag lets a browser revalidate without refetching megabytes; how long
+  // it may skip asking at all depends on whether anyone could lose access.
   // `private` for anything a signed-out visitor may not open: a shared cache
   // must never hand a demo that needed a session to the next person who asks
   // for the same URL without one.
-  const scope = entry && signedOutMay(entry) ? "public" : "private";
-  headers.set("cache-control", `${scope}, max-age=3600, must-revalidate`);
+  headers.set("cache-control", cacheControl(entry));
   if (!headers.has("content-type")) {
     headers.set("content-type", "application/json; charset=utf-8");
   }

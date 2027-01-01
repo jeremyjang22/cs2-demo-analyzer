@@ -89,7 +89,9 @@ func (d Demo) Problems() []string {
 
 // Warning is what an otherwise valid row will surprise someone with, or "".
 func (d Demo) Warning() string {
-	if d.Visibility != "public" && d.Owner == "" {
+	// public and pros are opened by who the visibility names; the owner adds
+	// to them, so a demo without one still has an audience
+	if d.Visibility != "public" && d.Visibility != "pros" && d.Owner == "" {
 		return "not public and no owner, so nobody can open it"
 	}
 	return ""
