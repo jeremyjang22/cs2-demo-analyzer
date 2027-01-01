@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { canOpen, demoOfKey, isListed } from "./access";
+import { canOpen, demoOfKey, isListed, prosViewers } from "./access";
 
-const ME = "76561198230376396";
-const SOMEONE = "76561198000000000";
+const ME = { id: "76561198230376396" };
+const SOMEONE = { id: "76561198000000000" };
+const INVITED = { id: "76561198000000001", pros: true };
 
 describe("canOpen / isListed", () => {
-  const mine = { name: "nukepug", visibility: "private", owner: ME };
+  const mine = { name: "nukepug", visibility: "private", owner: ME.id };
 
   it("shows a private demo to its owner only", () => {
     expect(canOpen(mine, ME)).toBe(true);
@@ -43,7 +44,7 @@ describe("canOpen / isListed", () => {
 
   it("does not let a sample flag open a demo that is not public", () => {
     for (const visibility of ["link", "private", undefined]) {
-      const entry = { name: "x", visibility, owner: ME, sample: true };
+      const entry = { name: "x", visibility, owner: ME.id, sample: true };
       expect(canOpen(entry, null)).toBe(false);
       expect(isListed(entry, null)).toBe(false);
     }
@@ -53,7 +54,7 @@ describe("canOpen / isListed", () => {
   // info.json forgot to say, must not leak.
   it("treats an undeclared or unknown visibility as private", () => {
     for (const visibility of [undefined, "", "Public", "unlisted"]) {
-      const entry = { name: "x", visibility, owner: ME };
+      const entry = { name: "x", visibility, owner: ME.id };
       expect(canOpen(entry, SOMEONE)).toBe(false);
       expect(canOpen(entry, ME)).toBe(true);
     }
@@ -67,6 +68,51 @@ describe("canOpen / isListed", () => {
 
   it("does not serve a demo the index does not list", () => {
     expect(canOpen(undefined, ME)).toBe(false);
+  });
+
+  it("shows a pros demo to invited accounts and its owner only", () => {
+    const pro = { name: "m0nesy-2", visibility: "pros" };
+    expect(canOpen(pro, INVITED)).toBe(true);
+    expect(isListed(pro, INVITED)).toBe(true);
+    for (const viewer of [SOMEONE, { ...SOMEONE, pros: false }, null]) {
+      expect(canOpen(pro, viewer)).toBe(false);
+      expect(isListed(pro, viewer)).toBe(false);
+    }
+    const owned = { ...pro, owner: ME.id };
+    expect(canOpen(owned, ME)).toBe(true);
+    expect(isListed(owned, ME)).toBe(true);
+  });
+
+  // The invitation is to the pros' games, not a key to everyone's.
+  it("does not let pros access open a private demo", () => {
+    expect(canOpen(mine, INVITED)).toBe(false);
+    expect(isListed(mine, INVITED)).toBe(false);
+  });
+
+  // The sample of a pro's game stays public: in the shop window signed out,
+  // and in the pro's pages for every account, invited or not.
+  it("keeps a public sample open to everyone", () => {
+    const sample = { name: "s", visibility: "public", sample: true };
+    for (const viewer of [null, SOMEONE, INVITED]) expect(isListed(sample, viewer)).toBe(true);
+  });
+
+  it("refuses a sample flag on a pros demo when signed out", () => {
+    expect(canOpen({ name: "x", visibility: "pros", sample: true }, null)).toBe(false);
+  });
+});
+
+describe("prosViewers", () => {
+  it("reads the accounts catalog lets see the pros' demos", () => {
+    const ids = prosViewers({ "pros.view": [INVITED.id, ME.id] });
+    expect(ids.has(INVITED.id)).toBe(true);
+    expect(ids.has(SOMEONE.id)).toBe(false);
+  });
+
+  it("is nobody for anything that is not the expected shape", () => {
+    for (const doc of [null, undefined, [], "x", {}, { "pros.view": "76561198000000001" },
+      { "pros.view": [76561198000000001] }, { "pros.view": ["7656119800000000"] }, { "pros.view": ["x76561198000000001"] }]) {
+      expect(prosViewers(doc).size).toBe(0);
+    }
   });
 });
 

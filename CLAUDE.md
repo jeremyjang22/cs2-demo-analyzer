@@ -146,7 +146,7 @@ python export_movement.py --demo foo                        # elsewhere
 # --kind pug|match (plus optional --event, --date, --title) writes info.json
 # beside the payload: what the demo cannot say about itself. The Pros section
 # filters on it. It is declared, never guessed; edit info.json to correct it.
-# --visibility public|link|private and --owner <steamid> go in the same file
+# --visibility public|pros|link|private and --owner <steamid> go in the same file
 # and decide who the deployed site shows the demo to. UNDECLARED MEANS PRIVATE
 # TO NOBODY: a pro demo exported without --visibility public will not appear.
 
@@ -245,6 +245,10 @@ payloads per viewer, reading the API's `sid` cookie itself with the same
 `SESSION_KEY` (a Worker secret). **Signed out, a visitor sees the samples and
 nothing else**: `public` means every signed-in account, and the Pros pages ask
 for a sign-in (`signedOutMay` in `access.ts` is the one place that decides).
+**The pros' games are `pros`**: only for accounts with the `pro-viewer` role,
+which the Worker learns from `access/viewers.json` - generated from the grants
+by every publish and every site role change, never asked of the API. A pro's
+sample stays `public`; everyone else is told the rest is by invitation.
 Local dev serves `public/data` straight off disk and shows everything; only the
 page-level gates apply there. The cookie format now lives in two languages,
 pinned by one shared test vector in `session_test.go` and `session.test.ts`.
@@ -268,7 +272,7 @@ Don't add CORS to `/admin/*`, read the `sid` cookie there, or forward site
 routes through the admin Worker: each undoes the separation.
 
 **Who may do what is roles, checked on every request.** `packages/iam`:
-permissions are code constants, roles are rows, and the four built-in roles
+permissions are code constants, roles are rows, and the five built-in roles
 are rewritten from the code at each API start (so edit them in
 `iam/permissions.go`, never in the table). Every role and permission is for
 one kind of account - admin (email) or site (Steam) - and foreign keys hold

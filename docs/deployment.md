@@ -286,8 +286,8 @@ difference.
 
 ### Who sees a demo
 
-Each demo's `info.json` declares `visibility` (`public`, `link`, `private` —
-the same words as the `demo_visibility` enum) and `owner` (a steamid), set with
+Each demo's `info.json` declares `visibility` (`public`, `pros`, `link`,
+`private` — the same words as the `demo_visibility` enum) and `owner` (a steamid), set with
 `demo-export -visibility ... -owner ...`, and is stored on the demo's row.
 Once published, `demo-catalog set` changes it. The generated `index.json`
 carries both, and the Worker
@@ -295,13 +295,26 @@ carries both, and the Worker
 
 - a visitor who is not signed in sees the samples (`"sample": true`, which
   must also be public) and nothing else, so `public` means every signed-in
-  account - the Pros section is for accounts, for now, and `signedOutMay` is
-  the one function to change when that loosens;
+  account, and `signedOutMay` is the one function to change when that
+  loosens;
+- `pros` is the pros' games: listed and opened for accounts holding
+  `pros.view` (the `pro-viewer` site role) and for the demo's owner, and for
+  nobody else. A sample of a pro's game stays `public`, so it is in the shop
+  window signed out and in that pro's pages for every account - everyone
+  else sees the sample and is told the rest is by invitation;
 - `/data/index.json` is answered per viewer, listing only what they may see;
 - a file inside a demo's folder is served only if the viewer may open it, and
   otherwise answers 404 exactly like a demo that does not exist;
 - a demo with no declared visibility is private, a private demo with no owner
   opens for nobody, and a demo missing from the index is not served at all.
+
+Who holds `pros.view` the Worker reads from `access/viewers.json` in the
+bucket (`{"pros.view": ["<steamid>", ...]}`), never from the API, which may be
+asleep. `catalog` generates it from the grants, as it does `index.json` from
+the rows: every publish rewrites it, and so does every site role change made
+on the dashboard or with `demo-catalog grant`/`revoke` (which needs the R2
+keys for that, and says so without them). It sits outside `data/`, so the
+Worker never serves it. Missing or unreadable, it lets nobody through.
 
 The Worker knows who is asking by verifying the API's `sid` cookie itself, so
 it needs the API's key as a secret — **the same value** Northflank has:

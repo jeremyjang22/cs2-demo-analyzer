@@ -62,7 +62,7 @@ export interface DemoSummary {
    * can open; a non-public one here means the viewer is its owner. Local dev
    * serves the raw file and shows everything.
    */
-  visibility?: "public" | "link" | "private";
+  visibility?: "public" | "pros" | "link" | "private";
   /** Steamid of the account it belongs to on the site. */
   owner?: string;
   /** Declared as what signed-out visitors are shown. Always public. */

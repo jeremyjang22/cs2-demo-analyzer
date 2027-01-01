@@ -18,6 +18,12 @@ export interface Me {
   steamid: string;
   name: string;
   avatar: string | null;
+  /**
+   * What the account may do (iam permissions), so a page can say what it will
+   * not show instead of looking empty. Only a hint: the Worker and the API
+   * decide for themselves. Absent from an API older than the field.
+   */
+  permissions?: string[];
 }
 
 /**

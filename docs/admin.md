@@ -23,7 +23,7 @@ site browser ───► site Worker ──/api/*──┘
 | Who | players | the people who run it |
 | Account | a Steam account | an email address |
 | Sign-in | Steam, via the API (`sid` cookie) | Cloudflare Access, before the page loads |
-| Roles | site roles: `uploader` | admin roles: `owner`, `admin`, `observer` |
+| Roles | site roles: `uploader`, `pro-viewer` | admin roles: `owner`, `admin`, `observer` |
 | Tables | `users`, `site_members` | `admins`, `admin_members` |
 
 Nothing crosses between them:
@@ -85,9 +85,10 @@ code does not check would do nothing, so a row could only mislead.
 | `admins.manage` | admin | grant and revoke admin roles on admin accounts |
 | `roles.manage` | admin | create, change and delete custom roles |
 | `demos.upload` | site | upload demos (what the `uploaders` table was) |
+| `pros.view` | site | see the pros' games: every demo whose visibility is `pros` |
 
 A **role** is a named set of permissions for one kind of account; its scope
-is set when it is made and never changes. Four are built in. They are defined
+is set when it is made and never changes. Five are built in. They are defined
 in the code and rewritten into the `roles` table each time the API starts
 (`iam.Sync`), so a new permission reaches them without a migration:
 
@@ -97,8 +98,16 @@ in the code and rewritten into the `roles` table each time the API starts
 | `admin` | admin | everything except `roles.manage` |
 | `observer` | admin | `dashboard.view` |
 | `uploader` | site | `demos.upload` |
+| `pro-viewer` | site | `pros.view` |
 
 Roles you create are edited on the Access tab.
+
+`pros.view` is the one permission the API does not check: the Worker does, on
+every payload, from `access/viewers.json`, a list of who holds it that is
+rewritten after every site role change (deployment.md, "Who sees a demo").
+A change that could not rewrite it says so in the dashboard; until the next
+publish the site goes by the old list, so after a revoke, run
+`demo-catalog publish`.
 
 **Nobody can hand out more than they hold.** Granting or revoking an admin
 role, creating one, or changing one all need every permission involved

@@ -9,16 +9,24 @@
  * means the same thing whether it was published by hand or, later, uploaded:
  *
  *   public   listed for, and opens for, every signed-in viewer
+ *   pros     listed for, and opens for, accounts holding pros.view (the
+ *            pro-viewer role) - the pros' games - and for its owner
  *   link     opens for any signed-in viewer holding the name, listed only
  *            for its owner
  *   private  owner only, listed and opened
  *
+ * Who holds pros.view comes from access/viewers.json, which catalog writes
+ * from the grants (catalog.ViewersKey) and index.ts reads into `Viewer.pros`.
+ * It is not asked of the API for the same reason the session is read here:
+ * the API sleeps, and a payload should not wait on it.
+ *
  * A visitor who is not signed in sees the samples and nothing else: the
  * entries index-demos marks `"sample": true`, which it refuses to write
  * unless they are also public. That is a site policy rather than something a
- * demo declares - the pro demos are public to accounts, and the samples are
- * the shop window for everyone else - so it lives in one function,
- * `signedOutMay`, and loosening it later is a change there alone.
+ * demo declares - the samples are the shop window for everyone else - so it
+ * lives in one function, `signedOutMay`, and loosening it later is a change
+ * there alone. A sample of a pro's game stays public, so it is in that pro's
+ * pages for everyone who can open them as well as in the window.
  *
  * Everything here fails closed. A demo missing from the index is not served,
  * and an entry that declares no visibility is private - a demo published
@@ -26,7 +34,13 @@
  * leaking, and index-demos says so loudly when it writes one.
  */
 
-export type Visibility = "public" | "link" | "private";
+export type Visibility = "public" | "pros" | "link" | "private";
+
+/** Who is asking, when signed in: their steamid, and whether they hold pros.view. */
+export interface Viewer {
+  id: string;
+  pros?: boolean;
+}
 
 /** The fields of an index entry this module reads. */
 export interface Access {
@@ -38,11 +52,16 @@ export interface Access {
 
 export function visibilityOf(entry: Access): Visibility {
   const v = entry.visibility;
-  return v === "public" || v === "link" ? v : "private";
+  return v === "public" || v === "pros" || v === "link" ? v : "private";
 }
 
-function isOwner(entry: Access, viewer: string | null): boolean {
-  return viewer !== null && entry.owner !== undefined && String(entry.owner) === viewer;
+function isOwner(entry: Access, viewer: Viewer): boolean {
+  return entry.owner !== undefined && String(entry.owner) === viewer.id;
+}
+
+/** `=== true`: a viewer built without the list is let through nothing. */
+function seesPros(viewer: Viewer): boolean {
+  return viewer.pros === true;
 }
 
 /**
@@ -54,16 +73,41 @@ export function signedOutMay(entry: Access): boolean {
 }
 
 /** May this viewer fetch the demo's files? `entry` undefined: not published. */
-export function canOpen(entry: Access | undefined, viewer: string | null): boolean {
+export function canOpen(entry: Access | undefined, viewer: Viewer | null): boolean {
   if (!entry) return false;
   if (viewer === null) return signedOutMay(entry);
-  return visibilityOf(entry) !== "private" || isOwner(entry, viewer);
+  switch (visibilityOf(entry)) {
+    case "public":
+    case "link":
+      return true;
+    case "pros":
+      return seesPros(viewer) || isOwner(entry, viewer);
+    default:
+      return isOwner(entry, viewer);
+  }
 }
 
 /** Should the demo appear in this viewer's copy of the index? */
-export function isListed(entry: Access, viewer: string | null): boolean {
+export function isListed(entry: Access, viewer: Viewer | null): boolean {
   if (viewer === null) return signedOutMay(entry);
-  return visibilityOf(entry) === "public" || isOwner(entry, viewer);
+  switch (visibilityOf(entry)) {
+    case "public":
+      return true;
+    case "pros":
+      return seesPros(viewer) || isOwner(entry, viewer);
+    default:
+      return isOwner(entry, viewer);
+  }
+}
+
+/**
+ * The accounts access/viewers.json lets see the pros' demos. Anything that is
+ * not the expected shape - no file, a bad parse, a non-string id - is nobody,
+ * the closed way to be wrong.
+ */
+export function prosViewers(doc: unknown): Set<string> {
+  const list = typeof doc === "object" && doc !== null ? (doc as Record<string, unknown>)["pros.view"] : undefined;
+  return new Set(Array.isArray(list) ? list.filter((id): id is string => typeof id === "string" && /^\d{17}$/.test(id)) : []);
 }
 
 /**

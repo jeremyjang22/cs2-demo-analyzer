@@ -17,7 +17,7 @@
  * every payload request carries the session, and access.ts decides.
  */
 
-import { canOpen, demoOfKey, isListed, signedOutMay, type Access } from "./access";
+import { canOpen, demoOfKey, isListed, prosViewers, signedOutMay, type Access, type Viewer } from "./access";
 import { viewerOf } from "./session";
 
 interface Env {
@@ -114,8 +114,9 @@ async function serveDemo(request: Request, url: URL, env: Env): Promise<Response
   }
 
   const key = decodeURIComponent(url.pathname.slice(1));
-  const viewer = await viewerOf(request.headers.get("cookie"), env.SESSION_KEY);
-  const entries = await readIndex(env.DEMOS);
+  const id = await viewerOf(request.headers.get("cookie"), env.SESSION_KEY);
+  const [entries, pros] = await Promise.all([readIndex(env.DEMOS), readProsViewers(env.DEMOS, id)]);
+  const viewer: Viewer | null = id === null ? null : { id, pros };
 
   if (key === "data/index.json") {
     const demos = entries.filter((e) => isListed(e, viewer));
@@ -186,6 +187,23 @@ async function readIndex(bucket: R2Bucket): Promise<(Access & Record<string, unk
       : [];
   } catch {
     return [];
+  }
+}
+
+/**
+ * Whether this account may see the pros' demos, from access/viewers.json
+ * (catalog.ViewersKey). Read per request, like the index, so a revoke takes
+ * effect on the next one. Signed out, not read at all. No file, or one that
+ * does not parse, lets nobody through.
+ */
+async function readProsViewers(bucket: R2Bucket, id: string | null): Promise<boolean> {
+  if (id === null) return false;
+  const object = await bucket.get("access/viewers.json");
+  if (object === null) return false;
+  try {
+    return prosViewers(await object.json()).has(id);
+  } catch {
+    return false;
   }
 }
 

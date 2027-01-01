@@ -309,12 +309,26 @@ func (s *server) me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// What the account may do, so the page can say what it will not show
+	// rather than look empty: the Pros section, for one. Only a hint - the
+	// Worker and each endpoint decide for themselves - so a failed lookup
+	// reads as no permissions rather than failing the sign-in check.
+	perms, err := iam.ForSteam(r.Context(), s.pool, sess.SteamID)
+	if err != nil {
+		s.log.Warn("permissions for /me", "err", err)
+	}
+	list := perms.List()
+	if list == nil {
+		list = []string{}
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		// A steamid exceeds what JSON numbers hold safely, so it goes as a
 		// string - the same reason Player.id is a string in the payload.
-		"steamid": fmt.Sprint(sess.SteamID),
-		"name":    name,
-		"avatar":  avatar,
+		"steamid":     fmt.Sprint(sess.SteamID),
+		"name":        name,
+		"avatar":      avatar,
+		"permissions": list,
 	})
 }
 

@@ -24,8 +24,10 @@ CREATE TYPE demo_status AS ENUM ('uploading', 'queued', 'parsing', 'ready', 'fai
 
 -- A demo contains ten people's data, so who may see it is a real decision
 -- rather than a default. 'private' is the uploader only; 'link' is anyone
--- holding the id; 'public' is listed.
-CREATE TYPE demo_visibility AS ENUM ('private', 'link', 'public');
+-- holding the id; 'public' is listed; 'pros' is listed for accounts holding
+-- pros.view (the pro-viewer role): the pros' games. Appended, not in order of
+-- reach, because Postgres adds an enum value at the end.
+CREATE TYPE demo_visibility AS ENUM ('private', 'link', 'public', 'pros');
 
 -- What a person says the game was. Undeclared (null) is listed as "unknown".
 CREATE TYPE demo_kind AS ENUM ('pug', 'match');

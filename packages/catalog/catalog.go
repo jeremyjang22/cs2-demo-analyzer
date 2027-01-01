@@ -33,7 +33,7 @@ var (
 
 // Visibilities and Kinds, as the database's enums spell them.
 var (
-	Visibilities = []string{"public", "link", "private"}
+	Visibilities = []string{"public", "pros", "link", "private"}
 	Kinds        = []string{"pug", "match"}
 )
 
