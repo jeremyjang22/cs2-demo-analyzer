@@ -92,10 +92,18 @@ CREATE TABLE demos (
     collector_version text,
 
     created_at        timestamptz     NOT NULL DEFAULT now(),
-    parsed_at         timestamptz
+    parsed_at         timestamptz,
+
+    -- Set for uploads through the admin dashboard: the admin account's email
+    -- (its foreign key is below, after admins). A pro's game belongs to no
+    -- site account, so it is uploaded from the dashboard, declared as it
+    -- starts, and owned by nobody. One upload has one uploader.
+    uploaded_by_admin text,
+    CONSTRAINT demos_one_uploader CHECK (uploaded_by IS NULL OR uploaded_by_admin IS NULL)
 );
 
 CREATE INDEX demos_uploaded_by_idx ON demos (uploaded_by, created_at DESC);
+CREATE INDEX demos_uploaded_by_admin_idx ON demos (uploaded_by_admin, created_at DESC);
 CREATE INDEX demos_status_idx      ON demos (status);
 
 -- One row per player per demo. Exists so "my games" is a single indexed
@@ -231,6 +239,12 @@ CREATE TABLE admins (
     -- The last request it made to the dashboard, to the minute.
     last_seen_at timestamptz
 );
+
+-- Which admin uploaded a demo (demos, above, is defined before admins). An
+-- admin account that is removed leaves its uploads behind, uploaded by
+-- nobody now; the audit log still names who it was.
+ALTER TABLE demos ADD CONSTRAINT demos_uploaded_by_admin_fkey
+    FOREIGN KEY (uploaded_by_admin) REFERENCES admins (email) ON DELETE SET NULL;
 
 CREATE TABLE admin_members (
     email      text        NOT NULL REFERENCES admins (email) ON DELETE CASCADE,

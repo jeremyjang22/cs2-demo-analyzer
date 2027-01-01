@@ -30,8 +30,9 @@ function climbs(segment: string): boolean {
 /**
  * Headers for the dashboard's own pages. The page shows other people's
  * data and changes who may do what, so it is locked down further than the
- * site: nothing loads from anywhere but here (Steam avatars excepted), it
- * cannot be framed, and it says nothing about itself to the sites it links to.
+ * site: nothing loads from anywhere but here (Steam avatars excepted), nothing
+ * is sent anywhere but here and the upload bucket, it cannot be framed, and it
+ * says nothing about itself to the sites it links to.
  */
 export const PAGE_HEADERS: Record<string, string> = {
   "content-security-policy": [
@@ -41,7 +42,10 @@ export const PAGE_HEADERS: Record<string, string> = {
     // come from anywhere else.
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: https://*.steamstatic.com",
-    "connect-src 'self'",
+    // An upload goes from the browser straight to R2 (src/upload.ts), with a
+    // presigned URL good for one object: the bucket's S3 host is the only
+    // other place this page may send anything.
+    "connect-src 'self' https://*.r2.cloudflarestorage.com",
     "frame-ancestors 'none'",
     "base-uri 'none'",
     "form-action 'self'",

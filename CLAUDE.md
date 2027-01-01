@@ -269,7 +269,9 @@ request itself (`internal/cfaccess`) - its Northflank hostname is public, so
 "it came through Access" is never assumed. Locally, `ADMIN_DEV_EMAIL` stands
 in for Access, and the API refuses to start with it anywhere but localhost.
 Don't add CORS to `/admin/*`, read the `sid` cookie there, or forward site
-routes through the admin Worker: each undoes the separation.
+routes through the admin Worker: each undoes the separation. The pros' games
+are uploaded there, not on the site (`demos.add`, Demos tab): declared as they
+start and owned by nobody, they go through the same queue and worker.
 
 **Who may do what is roles, checked on every request.** `packages/iam`:
 permissions are code constants, roles are rows, and the five built-in roles

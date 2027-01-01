@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { apiPath } from "./proxy";
+import { apiPath, PAGE_HEADERS } from "./proxy";
 
 describe("apiPath", () => {
   it("forwards the admin API, without the /api prefix", () => {
@@ -16,5 +16,23 @@ describe("apiPath", () => {
   it("refuses a path that climbs back out", () => {
     expect(apiPath("/api/admin/../me")).toBeNull();
     expect(apiPath("/api/admin/%2e%2e/me")).toBeNull();
+  });
+});
+
+describe("PAGE_HEADERS", () => {
+  const csp = Object.fromEntries(PAGE_HEADERS["content-security-policy"].split("; ").map((d) => {
+    const [name, ...sources] = d.split(" ");
+    return [name, sources];
+  }));
+
+  it("sends to this site and the upload bucket, and nowhere else", () => {
+    // An upload is PUT straight to R2 with a presigned URL (src/upload.ts).
+    expect(csp["connect-src"]).toEqual(["'self'", "https://*.r2.cloudflarestorage.com"]);
+  });
+
+  it("still runs only its own scripts and cannot be framed", () => {
+    expect(csp["script-src"]).toEqual(["'self'"]);
+    expect(csp["frame-ancestors"]).toEqual(["'none'"]);
+    expect(PAGE_HEADERS["x-frame-options"]).toBe("DENY");
   });
 });

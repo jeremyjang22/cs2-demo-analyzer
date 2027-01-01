@@ -28,6 +28,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jeremyjang22/cs2-demo-analyzer/packages/api/internal/uploads"
 	"github.com/jeremyjang22/cs2-demo-analyzer/packages/catalog"
 	"github.com/jeremyjang22/cs2-demo-analyzer/packages/iam"
 )
@@ -60,6 +61,13 @@ type Service struct {
 	// Origin is the dashboard's own origin (ADMIN_ORIGIN). A request that
 	// says it comes from anywhere else is refused.
 	Origin string
+	// Uploads takes demos uploaded from the dashboard (uploads.go): the same
+	// service as the site's, which refuses every upload while it has no
+	// bucket. Nil turns the upload box off.
+	Uploads *uploads.Service
+	// Pros is the pro catalogue, to say which pros an uploaded demo was
+	// found to hold. Nil when the server has none.
+	Pros catalog.Pros
 	// Site is the public site's origin, for links to a demo.
 	Site        string
 	SteamAPIKey string
@@ -79,6 +87,9 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /admin/telemetry", s.guard(view, s.telemetry))
 	mux.HandleFunc("GET /admin/demos", s.guard(view, s.demos))
 	mux.HandleFunc("PATCH /admin/demos/{name}", s.guard(iam.ManageDemos, s.updateDemo))
+	mux.HandleFunc("GET /admin/uploads", s.guard(iam.AddDemos, s.listUploads))
+	mux.HandleFunc("POST /admin/uploads", s.guard(iam.AddDemos, s.startUpload))
+	mux.HandleFunc("POST /admin/uploads/{id}/complete", s.guard(iam.AddDemos, s.completeUpload))
 	mux.HandleFunc("GET /admin/access", s.guard(view, s.access))
 	mux.HandleFunc("POST /admin/admins", s.guard(iam.ManageAdmins, s.grantAdmin))
 	mux.HandleFunc("DELETE /admin/admins/{email}/{role}", s.guard(iam.ManageAdmins, s.revokeAdmin))
@@ -161,6 +172,12 @@ func (s *Service) fail(w http.ResponseWriter, what string, err error) {
 			iam.NotFound: http.StatusNotFound, iam.Conflict: http.StatusConflict,
 		}[refusal.Kind]
 		writeJSON(w, status, map[string]string{"error": refusal.Msg})
+		return
+	}
+	// The uploads service's refusals carry their own status.
+	var upload *uploads.Error
+	if errors.As(err, &upload) {
+		writeJSON(w, upload.Status, map[string]string{"error": upload.Msg})
 		return
 	}
 	var pg *pgconn.PgError

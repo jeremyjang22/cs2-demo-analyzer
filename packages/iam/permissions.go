@@ -49,6 +49,10 @@ const (
 	// ManageDemos changes any demo's declaration: who may see it, whose it
 	// is, what it was.
 	ManageDemos Permission = "demos.manage"
+	// AddDemos uploads demos from the dashboard, declared as they start:
+	// the pros' games, which belong to no site account. Not UploadDemos,
+	// which is a site permission - a permission is for one kind of account.
+	AddDemos Permission = "demos.add"
 	// ManageJobs retries processing that failed.
 	ManageJobs Permission = "jobs.manage"
 	// ManageMembers grants and revokes site roles on Steam accounts.
@@ -89,6 +93,7 @@ type Described struct {
 var All = []Described{
 	{ViewDashboard, Admin, "Open the admin dashboard: usage, people, the runner, telemetry and the audit log."},
 	{ManageDemos, Admin, "Change any demo's visibility, owner, kind, event, date, title and sample flag."},
+	{AddDemos, Admin, "Upload demos from the dashboard - the pros' games - declaring who sees them and what they were."},
 	{ManageJobs, Admin, "Retry demo processing that failed."},
 	{ManageMembers, Admin, "Grant and revoke site roles, such as uploader, on Steam accounts."},
 	{ManageAdmins, Admin, "Grant and revoke admin roles on admin accounts, up to the permissions they hold themselves."},
@@ -126,8 +131,8 @@ var Builtins = []Role{
 	{
 		Name:        "admin",
 		Scope:       Admin,
-		Description: "Runs the site day to day: demos, failed jobs, who may upload, and other admins up to their own level. Cannot change what roles mean.",
-		Permissions: perms(ViewDashboard, ManageDemos, ManageJobs, ManageMembers, ManageAdmins),
+		Description: "Runs the site day to day: demos and uploading the pros' games, failed jobs, who may upload, and other admins up to their own level. Cannot change what roles mean.",
+		Permissions: perms(ViewDashboard, ManageDemos, AddDemos, ManageJobs, ManageMembers, ManageAdmins),
 	},
 	{
 		Name:        "observer",

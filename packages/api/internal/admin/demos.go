@@ -11,31 +11,33 @@ import (
 // DemoRow is a catalogue row as the dashboard lists it: the declaration, who
 // it belongs to, and how much it is looked at.
 type DemoRow struct {
-	Name         string     `json:"name"`
-	Status       string     `json:"status"`
-	Visibility   string     `json:"visibility"`
-	Owner        string     `json:"owner,omitempty"`
-	OwnerName    string     `json:"ownerName,omitempty"`
-	Uploader     string     `json:"uploader,omitempty"`
-	UploaderName string     `json:"uploaderName,omitempty"`
-	Kind         string     `json:"kind,omitempty"`
-	Event        string     `json:"event,omitempty"`
-	Date         string     `json:"date,omitempty"`
-	Title        string     `json:"title,omitempty"`
-	Sample       bool       `json:"sample"`
-	Map          string     `json:"map,omitempty"`
-	Rounds       int        `json:"rounds"`
-	Size         int64      `json:"size"`
-	CreatedAt    time.Time  `json:"createdAt"`
-	ParsedAt     *time.Time `json:"parsedAt,omitempty"`
-	Views30d     int        `json:"views30d"`
-	Visitors30d  int        `json:"visitors30d"`
+	Name         string `json:"name"`
+	Status       string `json:"status"`
+	Visibility   string `json:"visibility"`
+	Owner        string `json:"owner,omitempty"`
+	OwnerName    string `json:"ownerName,omitempty"`
+	Uploader     string `json:"uploader,omitempty"`
+	UploaderName string `json:"uploaderName,omitempty"`
+	// The admin account it was uploaded by from the dashboard, instead.
+	UploaderAdmin string     `json:"uploaderAdmin,omitempty"`
+	Kind          string     `json:"kind,omitempty"`
+	Event         string     `json:"event,omitempty"`
+	Date          string     `json:"date,omitempty"`
+	Title         string     `json:"title,omitempty"`
+	Sample        bool       `json:"sample"`
+	Map           string     `json:"map,omitempty"`
+	Rounds        int        `json:"rounds"`
+	Size          int64      `json:"size"`
+	CreatedAt     time.Time  `json:"createdAt"`
+	ParsedAt      *time.Time `json:"parsedAt,omitempty"`
+	Views30d      int        `json:"views30d"`
+	Visitors30d   int        `json:"visitors30d"`
 }
 
 func (s *Service) demos(w http.ResponseWriter, r *http.Request, _ iam.Actor) {
 	rows, err := s.DB.Query(r.Context(), `
 SELECT d.name, d.status::text, d.visibility::text, d.owner, coalesce(o.display_name, ''),
-       d.uploaded_by, coalesce(u.display_name, ''), coalesce(d.kind::text, ''), coalesce(d.event, ''),
+       d.uploaded_by, coalesce(u.display_name, ''), coalesce(d.uploaded_by_admin, ''), coalesce(d.kind::text, ''), coalesce(d.event, ''),
        coalesce(d.played_on::text, ''), coalesce(d.title, ''), d.sample,
        coalesce(d.map, d.summary->>'map', ''), coalesce(d.rounds, (d.summary->>'rounds')::int, 0),
        coalesce(d.size_bytes, 0), d.created_at, d.parsed_at, coalesce(v.views, 0), coalesce(v.visitors, 0)
@@ -56,7 +58,7 @@ ORDER BY d.created_at DESC, d.name`)
 	for rows.Next() {
 		var d DemoRow
 		var owner, uploader *int64
-		if err := rows.Scan(&d.Name, &d.Status, &d.Visibility, &owner, &d.OwnerName, &uploader, &d.UploaderName,
+		if err := rows.Scan(&d.Name, &d.Status, &d.Visibility, &owner, &d.OwnerName, &uploader, &d.UploaderName, &d.UploaderAdmin,
 			&d.Kind, &d.Event, &d.Date, &d.Title, &d.Sample, &d.Map, &d.Rounds, &d.Size, &d.CreatedAt, &d.ParsedAt,
 			&d.Views30d, &d.Visitors30d); err != nil {
 			s.fail(w, "demos", err)

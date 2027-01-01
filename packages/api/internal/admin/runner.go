@@ -28,20 +28,22 @@ type WorkerRow struct {
 
 // JobRow is one processing job, as of its latest attempt.
 type JobRow struct {
-	ID         int64            `json:"id"`
-	Demo       string           `json:"demo"`
-	DemoStatus string           `json:"demoStatus"`
-	Uploader   string           `json:"uploader,omitempty"`
-	Name       string           `json:"uploaderName,omitempty"`
-	Size       int64            `json:"size"`
-	State      string           `json:"state"`
-	Attempts   int              `json:"attempts"`
-	Error      string           `json:"error,omitempty"`
-	Worker     string           `json:"worker,omitempty"`
-	CreatedAt  time.Time        `json:"createdAt"`
-	StartedAt  *time.Time       `json:"startedAt,omitempty"`
-	FinishedAt *time.Time       `json:"finishedAt,omitempty"`
-	Steps      map[string]int64 `json:"steps,omitempty"`
+	ID         int64  `json:"id"`
+	Demo       string `json:"demo"`
+	DemoStatus string `json:"demoStatus"`
+	Uploader   string `json:"uploader,omitempty"`
+	Name       string `json:"uploaderName,omitempty"`
+	// The admin account that uploaded it from the dashboard, instead.
+	UploaderAdmin string           `json:"uploaderAdmin,omitempty"`
+	Size          int64            `json:"size"`
+	State         string           `json:"state"`
+	Attempts      int              `json:"attempts"`
+	Error         string           `json:"error,omitempty"`
+	Worker        string           `json:"worker,omitempty"`
+	CreatedAt     time.Time        `json:"createdAt"`
+	StartedAt     *time.Time       `json:"startedAt,omitempty"`
+	FinishedAt    *time.Time       `json:"finishedAt,omitempty"`
+	Steps         map[string]int64 `json:"steps,omitempty"`
 }
 
 // StepTime is how long one step of processing usually takes.
@@ -182,7 +184,7 @@ GROUP BY d.day ORDER BY d.day`, since, tz)
 	rows.Close()
 
 	rows, err = s.DB.Query(ctx, `
-SELECT j.id, d.name, d.status::text, d.uploaded_by, coalesce(u.display_name, ''), coalesce(d.size_bytes, 0),
+SELECT j.id, d.name, d.status::text, d.uploaded_by, coalesce(u.display_name, ''), coalesce(d.uploaded_by_admin, ''), coalesce(d.size_bytes, 0),
        j.state::text, j.attempts, coalesce(j.last_error, ''), coalesce(j.locked_by, ''),
        j.created_at, j.started_at, j.finished_at, j.steps
 FROM jobs j JOIN demos d ON d.id = j.demo_id LEFT JOIN users u ON u.steamid = d.uploaded_by
@@ -195,7 +197,7 @@ ORDER BY j.id DESC LIMIT $1`, intParam(r, "limit", 50, 1, 200))
 	for rows.Next() {
 		var j JobRow
 		var uploader *int64
-		if err := rows.Scan(&j.ID, &j.Demo, &j.DemoStatus, &uploader, &j.Name, &j.Size, &j.State, &j.Attempts,
+		if err := rows.Scan(&j.ID, &j.Demo, &j.DemoStatus, &uploader, &j.Name, &j.UploaderAdmin, &j.Size, &j.State, &j.Attempts,
 			&j.Error, &j.Worker, &j.CreatedAt, &j.StartedAt, &j.FinishedAt, &j.Steps); err != nil {
 			s.fail(w, "runner jobs", err)
 			return

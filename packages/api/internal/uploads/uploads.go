@@ -7,6 +7,13 @@
 // a request body at 100 MB and demos run to 670 MB, and relaying them through
 // Northflank would pay for the bandwidth twice. docs/uploads.md has the flow.
 //
+// Two kinds of account upload. A Steam account with the uploader role does,
+// through the site, and its demo is private to it until it says otherwise.
+// An admin account with demos.add does, from the dashboard: a pro's game,
+// which belongs to no site account, declared - visibility, kind, date - as the
+// upload starts, so the worker publishes it as declared (catalog.Publisher.Put
+// keeps a row's declaration). Both go through the same queue and worker.
+//
 // Everything here fails closed: not on the allowlist, too big, over the day's
 // quota, a hash that is not a hash - refused, with a status a person can read.
 package uploads
@@ -17,6 +24,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -74,13 +82,36 @@ type Request struct {
 
 // Upload is one of a person's uploads, as their status rows show it.
 type Upload struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Status    string    `json:"status"` // uploading, queued, parsing, ready, failed
-	Filename  string    `json:"filename"`
-	Size      int64     `json:"size"`
-	Error     string    `json:"error,omitempty"`
-	CreatedAt time.Time `json:"createdAt"`
+	ID         string    `json:"id"`
+	Name       string    `json:"name"`
+	Status     string    `json:"status"` // uploading, queued, parsing, ready, failed
+	Filename   string    `json:"filename"`
+	Size       int64     `json:"size"`
+	Error      string    `json:"error,omitempty"`
+	CreatedAt  time.Time `json:"createdAt"`
+	Visibility string    `json:"visibility"`
+	Kind       string    `json:"kind,omitempty"`
+	Date       string    `json:"date,omitempty"`
+	// Every steamid in the roster, once processed: what the dashboard
+	// matches against the pro catalogue to say whose page it lands on.
+	IDs []string `json:"-"`
+}
+
+// Uploader is who an upload belongs to: a Steam account uploading through
+// the site, or an admin account (an email) uploading from the dashboard.
+// Exactly one is set, as the database insists (demos_one_uploader).
+type Uploader struct {
+	SteamID uint64
+	Admin   string
+}
+
+// where is the SQL condition picking this uploader's demos (as d), using
+// parameter $n, and its argument.
+func (u Uploader) where(n int) (string, any) {
+	if u.Admin != "" {
+		return fmt.Sprintf("d.uploaded_by_admin = $%d", n), u.Admin
+	}
+	return fmt.Sprintf("d.uploaded_by = $%d", n), int64(u.SteamID)
 }
 
 // Ticket is the answer to Start: where to PUT the file, or - for a demo
@@ -174,17 +205,20 @@ func candidate(base string, i int) string {
 
 const selectUpload = `
 SELECT d.id::text, d.name, d.status::text, coalesce(d.original_filename, ''), coalesce(d.size_bytes, 0),
-       coalesce(j.last_error, ''), d.created_at
+       coalesce(j.last_error, ''), d.created_at, d.visibility::text, coalesce(d.kind::text, ''),
+       coalesce(d.played_on::text, ''), coalesce(d.summary->'ids', '[]'::jsonb)
 FROM demos d
 LEFT JOIN LATERAL (SELECT last_error FROM jobs WHERE demo_id = d.id ORDER BY id DESC LIMIT 1) j ON true`
 
 func scanUpload(row pgx.Row) (Upload, error) {
 	var u Upload
-	err := row.Scan(&u.ID, &u.Name, &u.Status, &u.Filename, &u.Size, &u.Error, &u.CreatedAt)
+	err := row.Scan(&u.ID, &u.Name, &u.Status, &u.Filename, &u.Size, &u.Error, &u.CreatedAt,
+		&u.Visibility, &u.Kind, &u.Date, &u.IDs)
 	return u, err
 }
 
-// Start checks a request and hands out somewhere to put the file.
+// Start is a site account asking to upload: it needs demos.upload, and the
+// demo is private to it until it says otherwise.
 func (s *Service) Start(ctx context.Context, steamid uint64, r Request) (Ticket, error) {
 	ok, err := s.Allowed(ctx, steamid)
 	if err != nil {
@@ -196,6 +230,49 @@ func (s *Service) Start(ctx context.Context, steamid uint64, r Request) (Ticket,
 		}
 		return Ticket{}, refuse(http.StatusForbidden, "this account cannot upload demos yet")
 	}
+	mine := catalog.Demo{Visibility: "private", Owner: strconv.FormatUint(steamid, 10)}
+	return s.start(ctx, Uploader{SteamID: steamid}, r, mine, nil)
+}
+
+// Audit writes the audit entry for an upload an admin started, in the same
+// transaction as its row.
+type Audit func(ctx context.Context, q iam.Querier, u Upload) error
+
+// StartDeclared is an admin uploading from the dashboard, declaring the demo
+// as d from the start: a pro's game belongs to no site account, so whose it
+// is and who sees it cannot wait for someone to say so afterwards. The
+// permission, demos.add, is the dashboard's guard's to check. A sample is not
+// declared here: it is chosen among processed demos, on the Demos tab.
+func (s *Service) StartDeclared(ctx context.Context, email string, r Request, d catalog.Demo, audit Audit) (Ticket, error) {
+	if s.Store == nil {
+		return Ticket{}, refuse(http.StatusServiceUnavailable, "uploads are not configured on this server")
+	}
+	if email == "" {
+		return Ticket{}, refuse(http.StatusForbidden, "an upload from the dashboard needs a signed-in admin account")
+	}
+	d.Sample = false
+	if err := CheckDeclared(d); err != nil {
+		return Ticket{}, err
+	}
+	return s.start(ctx, Uploader{Admin: email}, r, d, audit)
+}
+
+// CheckDeclared is what is wrong with a declaration made at upload, before
+// the demo has a name: catalog's rules, and an audience - a demo nobody can
+// open is a mistake worth stopping before 600 MB is sent.
+func CheckDeclared(d catalog.Demo) error {
+	d.Name = "demo" // checked when the real one is chosen
+	if p := d.Problems(); len(p) > 0 {
+		return refuse(http.StatusBadRequest, "%s", p[0])
+	}
+	if w := d.Warning(); w != "" {
+		return refuse(http.StatusBadRequest, "%s: give it an owner, or make it pros or public", w)
+	}
+	return nil
+}
+
+// start checks a request and hands out somewhere to put the file.
+func (s *Service) start(ctx context.Context, by Uploader, r Request, d catalog.Demo, audit Audit) (Ticket, error) {
 	if err := s.Cfg.Check(r); err != nil {
 		return Ticket{}, err
 	}
@@ -203,20 +280,21 @@ func (s *Service) Start(ctx context.Context, steamid uint64, r Request) (Ticket,
 	// Known by its hash: parsed once ever. The same uploader's own
 	// unfinished upload is handed a fresh URL instead, so an interrupted
 	// transfer can be started again.
-	known, by, err := s.bySHA(ctx, r.SHA256)
+	known, knownBy, err := s.bySHA(ctx, r.SHA256)
 	if err != nil {
 		return Ticket{}, err
 	}
 	if known != nil {
-		if known.Status == "uploading" && by == steamid {
+		if known.Status == "uploading" && knownBy == by {
 			return s.ticket(ctx, *known, r.Size)
 		}
 		return Ticket{Upload: *known, Duplicate: true}, nil
 	}
 
+	cond, arg := by.where(1)
 	var recent int
-	if err := s.DB.QueryRow(ctx, `SELECT count(*) FROM demos WHERE uploaded_by = $1 AND created_at > now() - interval '24 hours'`,
-		int64(steamid)).Scan(&recent); err != nil {
+	if err := s.DB.QueryRow(ctx, `SELECT count(*) FROM demos d WHERE `+cond+` AND d.created_at > now() - interval '24 hours'`,
+		arg).Scan(&recent); err != nil {
 		return Ticket{}, err
 	}
 	if recent >= s.Cfg.DailyLimit {
@@ -229,51 +307,92 @@ func (s *Service) Start(ctx context.Context, steamid uint64, r Request) (Ticket,
 		if catalog.CheckName(name) != nil {
 			break
 		}
-		// Private and owned by the uploader until they say otherwise. ON
-		// CONFLICT covers both the name and the hash: a taken name tries
-		// the next, and a hash that arrived in the meantime is a duplicate.
-		u, err := scanUpload(s.DB.QueryRow(ctx, `
-WITH d AS (
-    INSERT INTO demos (name, sha256, uploaded_by, owner, original_filename, size_bytes)
-    VALUES ($1, $2, $3, $3, $4, $5)
-    ON CONFLICT DO NOTHING
-    RETURNING *
-)
-SELECT d.id::text, d.name, d.status::text, d.original_filename, d.size_bytes, '', d.created_at FROM d`,
-			name, r.SHA256, int64(steamid), r.Filename, r.Size))
-		if errors.Is(err, pgx.ErrNoRows) {
-			if known, _, err := s.bySHA(ctx, r.SHA256); err != nil {
-				return Ticket{}, err
-			} else if known != nil {
-				return Ticket{Upload: *known, Duplicate: true}, nil
-			}
-			continue
-		}
+		u, made, err := s.insert(ctx, by, name, r, d, audit)
 		if err != nil {
 			return Ticket{}, err
 		}
-		return s.ticket(ctx, u, r.Size)
+		if made {
+			return s.ticket(ctx, u, r.Size)
+		}
+		// Nothing was inserted: the name is taken - try the next - or a demo
+		// with this hash arrived in the meantime, and that is the answer.
+		if known, _, err := s.bySHA(ctx, r.SHA256); err != nil {
+			return Ticket{}, err
+		} else if known != nil {
+			return Ticket{Upload: *known, Duplicate: true}, nil
+		}
 	}
 	return Ticket{}, refuse(http.StatusConflict, "no free name for %q; rename the file", r.Filename)
 }
 
-func (s *Service) bySHA(ctx context.Context, sha string) (*Upload, uint64, error) {
-	var by *int64
-	row := s.DB.QueryRow(ctx, `SELECT uploaded_by FROM demos WHERE sha256 = $1`, sha)
-	if err := row.Scan(&by); errors.Is(err, pgx.ErrNoRows) {
-		return nil, 0, nil
+// insert makes the demo's row under name, declared as d, and the audit entry
+// with it, in one transaction. False, and no error, when the name or the hash
+// is already taken.
+func (s *Service) insert(ctx context.Context, by Uploader, name string, r Request, d catalog.Demo, audit Audit) (Upload, bool, error) {
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return Upload{}, false, err
+	}
+	defer tx.Rollback(ctx)
+
+	var steam *int64
+	var admin *string
+	if by.Admin != "" {
+		admin = &by.Admin
+	} else {
+		id := int64(by.SteamID)
+		steam = &id
+	}
+	// ON CONFLICT covers both the name and the hash.
+	var id string
+	err = tx.QueryRow(ctx, `
+INSERT INTO demos (name, sha256, uploaded_by, uploaded_by_admin, original_filename, size_bytes)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT DO NOTHING
+RETURNING id::text`, name, r.SHA256, steam, admin, r.Filename, r.Size).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Upload{}, false, nil
+	}
+	if err != nil {
+		return Upload{}, false, err
+	}
+	d.Name = name
+	if err := catalog.Declare(ctx, tx, d); err != nil {
+		return Upload{}, false, err
+	}
+	u, err := scanUpload(tx.QueryRow(ctx, selectUpload+` WHERE d.id::text = $1`, id))
+	if err != nil {
+		return Upload{}, false, err
+	}
+	if audit != nil {
+		if err := audit(ctx, tx, u); err != nil {
+			return Upload{}, false, err
+		}
+	}
+	return u, true, tx.Commit(ctx)
+}
+
+func (s *Service) bySHA(ctx context.Context, sha string) (*Upload, Uploader, error) {
+	var steam *int64
+	var admin *string
+	row := s.DB.QueryRow(ctx, `SELECT uploaded_by, uploaded_by_admin FROM demos WHERE sha256 = $1`, sha)
+	if err := row.Scan(&steam, &admin); errors.Is(err, pgx.ErrNoRows) {
+		return nil, Uploader{}, nil
 	} else if err != nil {
-		return nil, 0, err
+		return nil, Uploader{}, err
 	}
 	u, err := scanUpload(s.DB.QueryRow(ctx, selectUpload+` WHERE d.sha256 = $1`, sha))
 	if err != nil {
-		return nil, 0, err
+		return nil, Uploader{}, err
 	}
-	var uploader uint64
-	if by != nil {
-		uploader = uint64(*by)
+	var by Uploader
+	if steam != nil {
+		by.SteamID = uint64(*steam)
 	}
-	return &u, uploader, nil
+	if admin != nil {
+		by.Admin = *admin
+	}
+	return &u, by, nil
 }
 
 func (s *Service) ticket(ctx context.Context, u Upload, size int64) (Ticket, error) {
@@ -288,11 +407,12 @@ func (s *Service) ticket(ctx context.Context, u Upload, size int64) (Ticket, err
 // Complete is the browser saying the PUT finished. The file is checked to be
 // there at the declared size, and the demo is queued. Saying so twice is
 // harmless.
-func (s *Service) Complete(ctx context.Context, steamid uint64, id string) (Upload, error) {
+func (s *Service) Complete(ctx context.Context, by Uploader, id string) (Upload, error) {
 	if s.Store == nil {
 		return Upload{}, refuse(http.StatusServiceUnavailable, "uploads are not configured on this server")
 	}
-	u, err := scanUpload(s.DB.QueryRow(ctx, selectUpload+` WHERE d.id::text = $1 AND d.uploaded_by = $2`, id, int64(steamid)))
+	cond, arg := by.where(2)
+	u, err := scanUpload(s.DB.QueryRow(ctx, selectUpload+` WHERE d.id::text = $1 AND `+cond, id, arg))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Upload{}, refuse(http.StatusNotFound, "no such upload")
 	}
@@ -334,9 +454,10 @@ func (s *Service) Complete(ctx context.Context, steamid uint64, id string) (Uplo
 	return u, nil
 }
 
-// List is a person's most recent uploads, newest first.
-func (s *Service) List(ctx context.Context, steamid uint64) ([]Upload, error) {
-	rows, err := s.DB.Query(ctx, selectUpload+` WHERE d.uploaded_by = $1 ORDER BY d.created_at DESC LIMIT 20`, int64(steamid))
+// List is an uploader's most recent uploads, newest first.
+func (s *Service) List(ctx context.Context, by Uploader) ([]Upload, error) {
+	cond, arg := by.where(1)
+	rows, err := s.DB.Query(ctx, selectUpload+` WHERE `+cond+` ORDER BY d.created_at DESC LIMIT 20`, arg)
 	if err != nil {
 		return nil, err
 	}
