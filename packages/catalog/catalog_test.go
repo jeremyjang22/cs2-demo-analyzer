@@ -178,3 +178,20 @@ func asJSON(t *testing.T, v any, drop ...string) map[string]any {
 	}
 	return out
 }
+
+func TestWarningNamesOnlyDemosNobodyCanOpen(t *testing.T) {
+	for _, c := range []struct {
+		d    Demo
+		warn bool
+	}{
+		{Demo{Visibility: "private"}, true},
+		{Demo{Visibility: "link"}, true},
+		{Demo{Visibility: "private", Owner: "76561198230376396"}, false},
+		{Demo{Visibility: "public"}, false},
+		{Demo{Visibility: "pros"}, false}, // the pro-viewer role opens it
+	} {
+		if got := c.d.Warning() != ""; got != c.warn {
+			t.Errorf("%+v: warning %q", c.d, c.d.Warning())
+		}
+	}
+}
