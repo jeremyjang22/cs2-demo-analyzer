@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canOpen, demoOfKey, isListed, prosViewers } from "./access";
+import { cacheControl, canOpen, demoOfKey, isListed, prosViewers } from "./access";
 
 const ME = { id: "76561198230376396" };
 const SOMEONE = { id: "76561198000000000" };
@@ -113,6 +113,20 @@ describe("prosViewers", () => {
       { "pros.view": [76561198000000001] }, { "pros.view": ["7656119800000000"] }, { "pros.view": ["x76561198000000001"] }]) {
       expect(prosViewers(doc).size).toBe(0);
     }
+  });
+});
+
+describe("cacheControl", () => {
+  it("lets any cache keep a sample for an hour", () => {
+    expect(cacheControl({ name: "s", visibility: "public", sample: true })).toBe("public, max-age=3600, must-revalidate");
+  });
+
+  // A revoke has to reach the next load, so the browser asks every time.
+  it("makes the browser ask again for anything someone could lose", () => {
+    for (const visibility of ["public", "pros", "link", "private"]) {
+      expect(cacheControl({ name: "x", visibility })).toBe("private, no-cache");
+    }
+    expect(cacheControl(undefined)).toBe("private, no-cache");
   });
 });
 
