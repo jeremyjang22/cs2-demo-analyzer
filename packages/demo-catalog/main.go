@@ -68,7 +68,8 @@ const usage = `usage: demo-catalog <command> [flags]
   The first owner is granted here: grant you@example.com owner. After that,
   roles are managed on the dashboard's Access tab.
 
-every command takes -env (default api/.env) and -pros (default web/src/pros.json)
+every command takes -env (default api/.env). The pro catalogue is in the
+database, edited on the dashboard's Pros tab.
 `
 
 func main() {
@@ -86,7 +87,6 @@ func run(args []string) error {
 	cmd, args := args[0], args[1:]
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	envPath := fs.String("env", filepath.Join("api", ".env"), "settings file, for variables not already set")
-	prosPath := fs.String("pros", filepath.Join("web", "src", "pros.json"), "the pro catalogue")
 	dataDir := fs.String("data", filepath.Join("web", "public", "data"), "where put finds a demo given by name")
 	dryRun := fs.Bool("dry-run", false, "publish: say what would change, change nothing")
 	apply := fs.Bool("apply", false, "import: write the rows (without it, only compares)")
@@ -104,7 +104,7 @@ func run(args []string) error {
 	case "members", "roles", "grant", "revoke", "uploaders":
 		return access(ctx, cmd, fs.Args(), *note)
 	}
-	p, err := catalog.FromEnv(ctx, *prosPath)
+	p, err := catalog.FromEnv(ctx)
 	if err != nil {
 		return err
 	}
@@ -136,6 +136,11 @@ func list(ctx context.Context, p *catalog.Publisher) error {
 	if err != nil {
 		return err
 	}
+	catalogue, err := catalog.LoadPros(ctx, p.DB)
+	if err != nil {
+		return err
+	}
+	pros := catalog.ProsOf(catalogue)
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "NAME\tMAP\tSCORE\tDATE\tKIND\tWHO SEES IT")
 	for _, r := range rows {
@@ -144,8 +149,8 @@ func list(ctx context.Context, p *catalog.Publisher) error {
 			score = fmt.Sprintf("%d-%d", s[0], s[1])
 		}
 		kind := r.Kind
-		if pros := p.Pros.In(r.Summary.IDs); len(pros) > 0 {
-			kind = strings.TrimSpace(kind + " " + strings.Join(pros, ","))
+		if in := pros.In(r.Summary.IDs); len(in) > 0 {
+			kind = strings.TrimSpace(kind + " " + strings.Join(in, ","))
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", r.Name, r.Summary.Map, score, r.Date, kind, r.Audience())
 	}
@@ -272,7 +277,11 @@ func importPublished(ctx context.Context, p *catalog.Publisher, apply bool) erro
 		fmt.Printf("  %s  [%s]\n", e.Name, d.Audience())
 	}
 
-	regenerated, err := catalog.Index(rows, p.Pros)
+	catalogue, err := catalog.LoadPros(ctx, p.DB)
+	if err != nil {
+		return err
+	}
+	regenerated, err := catalog.Index(rows, catalogue)
 	if err != nil {
 		return err
 	}

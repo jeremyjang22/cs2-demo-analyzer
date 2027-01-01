@@ -7,11 +7,11 @@
  * subject once in its heading, so no cell has to say whose number it is.
  *
  * A subject is a list of steamids, not one: pros play on alternate accounts
- * (pros.json), and a game on any of them is theirs.
+ * (pros.ts), and a game on any of them is theirs.
  */
 
 import type { DemoSummary, PlayerLine } from "./payload";
-import { PROS, type Pro } from "./pros";
+import { proBySlug, type Pro } from "./pros";
 
 export interface Subject {
   /** "You", or a pro's name. */
@@ -69,9 +69,9 @@ export function sampleDemos(index: DemoSummary[]): DemoSummary[] {
  * Whose numbers a sample shows: the first catalogued pro in it, since that is
  * who it was chosen for. A sample with no pro shows the score alone.
  */
-export function sampleSubject(d: DemoSummary): Subject | null {
+export function sampleSubject(d: DemoSummary, pros: readonly Pro[]): Subject | null {
   for (const slug of d.pros ?? []) {
-    const pro = PROS.find((p) => p.slug === slug);
+    const pro = proBySlug(pros, slug);
     if (pro) return proSubject(pro);
   }
   return null;

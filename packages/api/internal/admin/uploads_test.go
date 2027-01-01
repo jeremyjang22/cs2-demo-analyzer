@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/jeremyjang22/cs2-demo-analyzer/packages/api/internal/uploads"
-	"github.com/jeremyjang22/cs2-demo-analyzer/packages/catalog"
 	"github.com/jeremyjang22/cs2-demo-analyzer/packages/iam"
 	"github.com/jeremyjang22/cs2-demo-analyzer/packages/store"
 )
@@ -42,7 +41,10 @@ func TestUploadFromTheDashboard(t *testing.T) {
 	s := &Service{
 		DB: db, Origin: origin, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Uploads: &uploads.Service{DB: db, Store: bucket, Cfg: uploads.Config{MaxBytes: 1 << 30, DailyLimit: 5, URLTTL: time.Hour}},
-		Pros:    catalog.Pros{pro: "m0nesy"},
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO pros (slug, name) VALUES ('m0nesy', 'm0NESY');
+INSERT INTO pro_accounts (steamid, slug) VALUES (`+pro+`, 'm0nesy')`); err != nil {
+		t.Fatal(err)
 	}
 	s.Identify = func(r *http.Request) (string, error) {
 		if as := r.Header.Get(asHeader); as != "" {

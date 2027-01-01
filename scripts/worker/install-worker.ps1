@@ -10,10 +10,11 @@ pulling to install the new version: it stops the running worker first (a job
 in progress goes back to the queue and is picked up again within two
 minutes).
 
-The worker reads DATABASE_URL and R2_* from packages\api\.env, the pro
-catalogue from packages\web\src\pros.json and the radar files from
-assets\radar - all in this checkout, read where they are, so a pull is
-picked up without reinstalling for everything but the code.
+The worker reads DATABASE_URL and R2_* from packages\api\.env and the radar
+files from assets\radar - both in this checkout, read where they are, so a
+pull is picked up without reinstalling for everything but the code. The pro
+catalogue is in the database, so a pro added on the dashboard is matched in
+the next upload with nothing to install.
 
 It has no window. Its log is a file a day in
 %LOCALAPPDATA%\cs2-demo-worker\logs. See docs/demo-worker.md.
@@ -153,7 +154,7 @@ foreach ($file in $otherFiles) {
         }
     }
 }
-foreach ($need in @("web\src\pros.json", "..\assets\radar")) {
+foreach ($need in @("..\assets\radar")) {
     if (-not (Test-Path (Join-Path $Packages $need))) { throw "Missing $need under $Packages" }
 }
 if (-not (Get-Command go -ErrorAction SilentlyContinue)) { throw "Go is not on PATH" }
@@ -181,7 +182,6 @@ try {
 
 $arguments = @(
     "-env", "`"$EnvFile`"",
-    "-pros", "`"$(Join-Path $Packages 'web\src\pros.json')`"",
     "-radar", "`"$(Join-Path $Repo 'assets\radar')`"",
     "-scratch", "`"$Scratch`"",
     "-log-dir", "`"$Logs`""

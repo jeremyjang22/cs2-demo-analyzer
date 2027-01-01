@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { demoLabel, demosFor, facets, mapLabel, seesAllPros } from "./pros";
+import { demoLabel, demosFor, facets, mapLabel, proBySlug, seesAllPros } from "./pros";
+import { sampleSubject } from "./demoTable";
 import type { DemoSummary } from "./payload";
 
 function demo(over: Partial<DemoSummary>): DemoSummary {
@@ -66,5 +67,26 @@ describe("seesAllPros", () => {
   it("is false without the field or an account", () => {
     expect(seesAllPros(me)).toBe(false);
     expect(seesAllPros(null)).toBe(false);
+  });
+});
+
+describe("proBySlug / sampleSubject", () => {
+  const pros = [
+    { slug: "m0nesy", name: "m0NESY", steamids: ["76561198074762801", "76561198999999999"] },
+    { slug: "zywoo", name: "ZywOo", steamids: ["76561198000000001"] },
+  ];
+
+  it("finds a pro in the catalogue it is given", () => {
+    expect(proBySlug(pros, "zywoo")?.name).toBe("ZywOo");
+    expect(proBySlug(pros, "nobody")).toBeUndefined();
+    expect(proBySlug([], "m0nesy")).toBeUndefined();
+  });
+
+  // A sample is seen through the first catalogued pro in it, with every
+  // account they play on; a slug the catalogue no longer has is skipped.
+  it("sees a sample through its first pro still catalogued", () => {
+    expect(sampleSubject(demo({ pros: ["gone", "m0nesy"] }), pros))
+      .toEqual({ name: "m0NESY", ids: ["76561198074762801", "76561198999999999"] });
+    expect(sampleSubject(demo({ pros: ["gone"] }), pros)).toBeNull();
   });
 });

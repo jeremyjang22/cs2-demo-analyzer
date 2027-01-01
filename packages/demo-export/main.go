@@ -35,7 +35,7 @@ import (
 
 type options struct {
 	out, radar, csv string
-	env, pros       string
+	env             string
 	hz              float64
 	upload, quiet   bool
 	info            map[string]string
@@ -56,7 +56,6 @@ func run() error {
 	flag.Float64Var(&o.hz, "hz", payload.DefaultHz, "position samples per second")
 	flag.BoolVar(&o.upload, "upload", false, "publish the exported demos afterwards, through the catalogue (see demo-catalog)")
 	flag.StringVar(&o.env, "env", filepath.Join("api", ".env"), "-upload: settings file, for DATABASE_URL and R2_* not already set")
-	flag.StringVar(&o.pros, "pros", filepath.Join("web", "src", "pros.json"), "-upload: the pro catalogue")
 	flag.BoolVar(&o.quiet, "quiet", false, "no per-round progress")
 
 	// What the demo cannot say about itself, written to info.json. The same
@@ -92,7 +91,7 @@ func run() error {
 			return err
 		}
 		var err error
-		if publisher, err = catalog.FromEnv(context.Background(), o.pros); err != nil {
+		if publisher, err = catalog.FromEnv(context.Background()); err != nil {
 			return fmt.Errorf("-upload: %w", err)
 		}
 		defer publisher.Close()

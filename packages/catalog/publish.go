@@ -33,17 +33,16 @@ const IndexKey = "data/index.json"
 const ViewersKey = "access/viewers.json"
 
 // Publisher puts demos on the site: payloads to the bucket, rows to the
-// database, and the index regenerated from the rows.
+// database, and the index regenerated from the rows - the demos', and the
+// pro catalogue's, read afresh each time.
 type Publisher struct {
 	DB    *pgxpool.Pool
 	Store *store.Store
-	Pros  Pros
 	Log   io.Writer
 }
 
-// FromEnv connects to DATABASE_URL and the R2 bucket, and reads the pro
-// catalogue at prosPath. Close it when done.
-func FromEnv(ctx context.Context, prosPath string) (*Publisher, error) {
+// FromEnv connects to DATABASE_URL and the R2 bucket. Close it when done.
+func FromEnv(ctx context.Context) (*Publisher, error) {
 	url := os.Getenv("DATABASE_URL")
 	if url == "" {
 		return nil, errors.New("DATABASE_URL is not set (packages/api/.env, see docs/uploads.md)")
@@ -52,15 +51,11 @@ func FromEnv(ctx context.Context, prosPath string) (*Publisher, error) {
 	if err != nil {
 		return nil, err
 	}
-	pros, err := LoadPros(prosPath)
-	if err != nil {
-		return nil, err
-	}
 	pool, err := pgxpool.New(ctx, url)
 	if err != nil {
 		return nil, fmt.Errorf("database: %w", err)
 	}
-	return &Publisher{DB: pool, Store: st, Pros: pros, Log: io.Discard}, nil
+	return &Publisher{DB: pool, Store: st, Log: io.Discard}, nil
 }
 
 func (p *Publisher) Close() { p.DB.Close() }
@@ -214,18 +209,24 @@ func (c Change) Print(w io.Writer) {
 	say("listed", c.Added)
 	say("updated", c.Changed)
 	say("unlisted", c.Removed)
-	if len(c.Added)+len(c.Changed)+len(c.Removed) == 0 {
+	if c.ProsChanged {
+		fmt.Fprintln(w, "  the pro catalogue changed")
+	}
+	if len(c.Added)+len(c.Changed)+len(c.Removed) == 0 && !c.ProsChanged {
 		fmt.Fprintln(w, "  no change to the index")
 	}
-	fmt.Fprintf(w, "  %d demo(s) in the index\n", c.Total)
+	fmt.Fprintf(w, "  %d demo(s) and %d pro(s) in the index\n", c.Total, c.Pros)
 	fmt.Fprintf(w, "  %d account(s) may see the pros' demos\n", c.ProViewers)
 }
 
-// Change is what a publish did to the index, by demo name, and how many
-// accounts the viewers list lets see the pros' demos.
+// Change is what a publish did to the index, by demo name, whether the pro
+// catalogue in it changed, and how many accounts the viewers list lets see
+// the pros' demos.
 type Change struct {
 	Added, Changed, Removed []string
 	Total                   int
+	ProsChanged             bool
+	Pros                    int
 	ProViewers              int
 }
 
@@ -264,7 +265,11 @@ func (p *Publisher) publish(ctx context.Context, dryRun bool, unlisting []string
 	if err != nil {
 		return Change{}, err
 	}
-	index, err := Index(rows, p.Pros)
+	pros, err := LoadPros(ctx, tx)
+	if err != nil {
+		return Change{}, err
+	}
+	index, err := Index(rows, pros)
 	if err != nil {
 		return Change{}, err
 	}
@@ -334,15 +339,15 @@ func (p *Publisher) PublishViewers(ctx context.Context) (int, error) {
 // Diff compares two index files entry by entry, ignoring key order and
 // formatting, so it reports what a viewer would see change.
 func Diff(old, new []byte) (Change, error) {
-	a, err := entriesByName(old)
+	a, aPros, err := entriesByName(old)
 	if err != nil {
 		return Change{}, fmt.Errorf("old index: %w", err)
 	}
-	b, err := entriesByName(new)
+	b, bPros, err := entriesByName(new)
 	if err != nil {
 		return Change{}, fmt.Errorf("new index: %w", err)
 	}
-	c := Change{Total: len(b)}
+	c := Change{Total: len(b), Pros: len(bPros), ProsChanged: !reflect.DeepEqual(aPros, bPros)}
 	for name, e := range b {
 		if prev, ok := a[name]; !ok {
 			c.Added = append(c.Added, name)
@@ -361,17 +366,23 @@ func Diff(old, new []byte) (Change, error) {
 	return c, nil
 }
 
-func entriesByName(index []byte) (map[string]map[string]any, error) {
+// entriesByName is an index's demos by name, and its pro catalogue - empty,
+// not missing, for an index written before the catalogue went in it.
+func entriesByName(index []byte) (map[string]map[string]any, []any, error) {
 	var doc struct {
 		Demos []map[string]any `json:"demos"`
+		Pros  []any            `json:"pros"`
 	}
 	if err := json.Unmarshal(index, &doc); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := map[string]map[string]any{}
 	for _, e := range doc.Demos {
 		name, _ := e["name"].(string)
 		out[name] = e
 	}
-	return out, nil
+	if doc.Pros == nil {
+		doc.Pros = []any{}
+	}
+	return out, doc.Pros, nil
 }

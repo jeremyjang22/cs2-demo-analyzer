@@ -34,7 +34,6 @@ on:
       - "packages/catalog/**"
       - "packages/worker/**"
       - "packages/iam/**"
-      - "packages/web/src/pros.json"
       - "packages/go.mod"
       - "packages/go.sum"
       - "packages/Dockerfile"

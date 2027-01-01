@@ -100,6 +100,40 @@ export function isListed(entry: Access, viewer: Viewer | null): boolean {
   }
 }
 
+/** data/index.json as the Worker reads it. */
+export interface Index {
+  demos: (Access & Record<string, unknown>)[];
+  /** The pro catalogue (packages/catalog): passed on, never looked into. */
+  pros: unknown[];
+}
+
+/**
+ * The stored index, parsed. Anything missing or malformed reads as empty -
+ * every demo then reads as unpublished, the closed way to fail - and an index
+ * from before the pro catalogue went in it has no pros.
+ */
+export function parseIndex(doc: unknown): Index {
+  const parsed = (typeof doc === "object" && doc !== null ? doc : {}) as { demos?: unknown; pros?: unknown };
+  return {
+    demos: Array.isArray(parsed.demos)
+      ? parsed.demos.filter((d): d is Access & Record<string, unknown> =>
+        typeof d === "object" && d !== null && typeof (d as Access).name === "string")
+      : [],
+    pros: Array.isArray(parsed.pros) ? parsed.pros : [],
+  };
+}
+
+/**
+ * The index as one viewer is sent it: only the demos listed for them, and the
+ * pro catalogue as it is. Who the pros are is not private - the list was in
+ * the site's bundle before it moved to the database, and the Pros tab shows
+ * signed out - while their games are what the filter keeps to those who may
+ * see them.
+ */
+export function indexFor(index: Index, viewer: Viewer | null): Index {
+  return { demos: index.demos.filter((e) => isListed(e, viewer)), pros: index.pros };
+}
+
 /**
  * The accounts access/viewers.json lets see the pros' demos. Anything that is
  * not the expected shape - no file, a bad parse, a non-string id - is nobody,

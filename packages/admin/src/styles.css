@@ -209,6 +209,18 @@ code.wrap { white-space: pre-wrap; word-break: break-word; }
   padding: 5px 8px; font: inherit; font-size: 13px; text-transform: none; letter-spacing: 0;
 }
 .admin-form input:focus, .admin-form select:focus { outline: none; border-color: var(--ct); }
+.admin-form textarea {
+  background: var(--plane); border: 1px solid var(--line); color: var(--ink); border-radius: 6px;
+  padding: 5px 8px; font: inherit; font-size: 13px; font-variant-numeric: tabular-nums; resize: vertical;
+  text-transform: none; letter-spacing: 0;
+}
+.admin-form textarea:focus { outline: none; border-color: var(--ct); }
+.admin-form input:disabled { color: var(--muted); }
+.admin-form .accounts-field { flex: 1 1 100%; }
+.admin-form label .muted { text-transform: none; letter-spacing: 0; }
+.admin-form > .admin-error { flex-basis: 100%; margin: 0; }
+.accounts { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.account-id { font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .admin-form input:invalid:not(:placeholder-shown) { border-color: #e7837a; }
 .form-actions { display: flex; align-items: center; gap: 4px; flex-basis: 100%; }
 .edit-row td { background: #161615; padding: 14px 12px; }

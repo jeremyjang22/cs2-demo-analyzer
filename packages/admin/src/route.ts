@@ -4,7 +4,7 @@
  * asset URLs, which a path route would break.
  */
 
-export const TABS = ["overview", "usage", "people", "runner", "telemetry", "demos", "access", "audit"] as const;
+export const TABS = ["overview", "usage", "people", "runner", "telemetry", "demos", "pros", "access", "audit"] as const;
 export type Tab = (typeof TABS)[number];
 
 export function tabOf(search: string): Tab {

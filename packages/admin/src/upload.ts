@@ -78,13 +78,13 @@ export function statusText(u: AdminUpload, online = true): string {
  * Whose pages a processed upload landed on, as its row says it, by the pros'
  * slugs in the catalogue. A game with no listed pro in it is on nobody's
  * page, which is worth a warning: it was most likely uploaded for a pro who
- * is not in the catalogue yet. Null while there is nothing to say - not
- * processed yet, or a server with no catalogue to match against.
+ * is not in the catalogue yet - the Pros tab adds them, and the game joins
+ * their page then. Null while there is nothing to say: not processed yet.
  */
-export function prosText(u: AdminUpload, matches: boolean): { text: string; warn: boolean } | null {
-  if (u.status !== "ready" || !matches) return null;
+export function prosText(u: AdminUpload): { text: string; warn: boolean } | null {
+  if (u.status !== "ready") return null;
   const pros = u.pros ?? [];
-  if (pros.length === 0) return { text: "No listed pro played in it, so it is on no pro's page.", warn: true };
+  if (pros.length === 0) return { text: "No listed pro played in it, so it is on no pro's page. Add them on the Pros tab and it joins theirs.", warn: true };
   return { text: `On the page of ${pros.join(", ")}.`, warn: false };
 }
 

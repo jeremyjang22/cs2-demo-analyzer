@@ -64,11 +64,6 @@ type Config struct {
 	// and nothing else.
 	SteamAPIKey string
 
-	// ProsPath is the pro catalogue (web/src/pros.json), which the demo
-	// index lists each demo's pros from. The image carries a copy and points
-	// PROS_PATH at it; a local run from packages/ finds the source.
-	ProsPath string
-
 	// Uploads: how big a file (UPLOAD_MAX_BYTES, default 1 GB) and how many
 	// a day each (UPLOAD_DAILY_LIMIT, default 20). Who may upload is the
 	// uploader role (packages/iam), not a variable. The R2 keys are read by
@@ -88,7 +83,6 @@ func Load() (*Config, error) {
 		AccessAud:     strings.TrimSpace(os.Getenv("ACCESS_AUD")),
 		AdminDevEmail: strings.TrimSpace(os.Getenv("ADMIN_DEV_EMAIL")),
 		SteamAPIKey:   strings.TrimSpace(os.Getenv("STEAM_API_KEY")),
-		ProsPath:      env("PROS_PATH", "web/src/pros.json"),
 	}
 
 	var err error

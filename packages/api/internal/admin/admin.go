@@ -65,9 +65,6 @@ type Service struct {
 	// service as the site's, which refuses every upload while it has no
 	// bucket. Nil turns the upload box off.
 	Uploads *uploads.Service
-	// Pros is the pro catalogue, to say which pros an uploaded demo was
-	// found to hold. Nil when the server has none.
-	Pros catalog.Pros
 	// Site is the public site's origin, for links to a demo.
 	Site        string
 	SteamAPIKey string
@@ -90,6 +87,10 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /admin/uploads", s.guard(iam.AddDemos, s.listUploads))
 	mux.HandleFunc("POST /admin/uploads", s.guard(iam.AddDemos, s.startUpload))
 	mux.HandleFunc("POST /admin/uploads/{id}/complete", s.guard(iam.AddDemos, s.completeUpload))
+	mux.HandleFunc("GET /admin/pros", s.guard(view, s.pros))
+	mux.HandleFunc("POST /admin/pros", s.guard(iam.ManagePros, s.addPro))
+	mux.HandleFunc("PUT /admin/pros/{slug}", s.guard(iam.ManagePros, s.updatePro))
+	mux.HandleFunc("DELETE /admin/pros/{slug}", s.guard(iam.ManagePros, s.removePro))
 	mux.HandleFunc("GET /admin/access", s.guard(view, s.access))
 	mux.HandleFunc("POST /admin/admins", s.guard(iam.ManageAdmins, s.grantAdmin))
 	mux.HandleFunc("DELETE /admin/admins/{email}/{role}", s.guard(iam.ManageAdmins, s.revokeAdmin))

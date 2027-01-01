@@ -135,10 +135,6 @@ digest it is handed:
   API now ignores it and logs a warning while it is still set. Roles, and the
   first owner, are in `docs/admin.md`.
 
-  `PROS_PATH` is set by the image (the pro catalogue it carries, for
-  regenerating the demo index after a demo is edited on the dashboard); there
-  is nothing to configure.
-
   Without `STEAM_API_KEY` sign-in still works, but OpenID returns only the
   steamid, so that is the name everyone is shown. With it, each sign-in reads
   the player's current Steam name and avatar; a failed lookup keeps whatever

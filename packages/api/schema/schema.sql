@@ -74,8 +74,8 @@ CREATE TABLE demos (
     -- MEASURED from movement.json when it is built: the measured half of an
     -- index entry (games, map, rounds, players, kb, seconds, score, lines),
     -- exactly as the index carries it. Which pros are in the demo is NOT
-    -- stored: it is matched against pros.json when the index is generated, so
-    -- adding a pro lists their existing games without reprocessing.
+    -- stored: it is matched against pro_accounts when the index is generated,
+    -- so adding a pro lists their existing games without reprocessing.
     summary           jsonb,
 
     -- Populated once parsing succeeds; null until then.
@@ -124,6 +124,31 @@ CREATE TABLE demo_players (
 );
 
 CREATE INDEX demo_players_steamid_idx ON demo_players (steamid);
+
+-- The pro catalogue: who has a section on the site's Pros page. Which demos
+-- a pro is in is NOT stored: it is matched against their accounts when the
+-- index is generated (catalog.Index), so adding a pro, or an account, lists
+-- every game they were already in without reprocessing. Edited from the
+-- dashboard (pros.manage); the site reads it from data/index.json, which
+-- carries the list beside the demos it was matched against.
+CREATE TABLE pros (
+    -- In the address (?view=pros&pro=<slug>) and in every index entry, so
+    -- never changed once made: a rename changes name.
+    slug       text        PRIMARY KEY CHECK (slug ~ '^[a-z0-9][a-z0-9-]{0,31}$'),
+    name       text        NOT NULL CHECK (length(name) >= 1 AND length(name) <= 64 AND name = btrim(name)),
+    team       text        CHECK (team IS NULL OR (length(team) >= 1 AND length(team) <= 64 AND team = btrim(team))),
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Every Steam account a pro plays on: pros pug on alternates, and a game on
+-- any of them is theirs. An account is one pro's, so it is the key. Not a
+-- reference to users: a pro need never sign in.
+CREATE TABLE pro_accounts (
+    steamid bigint NOT NULL PRIMARY KEY CHECK (steamid BETWEEN 76561197960265729 AND 76561202255233023),
+    slug    text   NOT NULL REFERENCES pros (slug) ON DELETE CASCADE
+);
+
+CREATE INDEX pro_accounts_slug_idx ON pro_accounts (slug);
 
 CREATE TYPE job_state AS ENUM ('queued', 'running', 'done', 'failed');
 

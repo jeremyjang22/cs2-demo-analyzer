@@ -101,7 +101,7 @@ func Changes(a, b catalog.Demo) map[string][2]any {
 func (s *Service) updateDemo(w http.ResponseWriter, r *http.Request, by iam.Actor) {
 	ctx := r.Context()
 	if s.Publisher == nil {
-		s.fail(w, "demo", refuse(iam.Conflict, "this server cannot publish the demo index (it needs the bucket keys and pros.json), so demos are changed with demo-catalog set"))
+		s.fail(w, "demo", refuse(iam.Conflict, "this server cannot publish the demo index (it needs the bucket keys), so demos are changed with demo-catalog set"))
 		return
 	}
 	var info catalog.Info

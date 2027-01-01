@@ -112,15 +112,9 @@ func run(log *slog.Logger) error {
 		srv.uploads.Store = st
 		srv.admin.Bucket = st
 		log.Info("uploads on")
-		// Changing a demo from the dashboard regenerates the index, which
-		// lists each demo's pros: it needs the pro catalogue, which the image
-		// carries (Dockerfile) and a local run reads from web/src.
-		if pros, err := catalog.LoadPros(cfg.ProsPath); err != nil {
-			log.Warn("demo editing off", "why", err.Error())
-		} else {
-			srv.admin.Publisher = &catalog.Publisher{DB: pool, Store: st, Pros: pros, Log: io.Discard}
-			srv.admin.Pros = pros
-		}
+		// Changing a demo or a pro from the dashboard regenerates the index
+		// from the database, pro catalogue included.
+		srv.admin.Publisher = &catalog.Publisher{DB: pool, Store: st, Log: io.Discard}
 	}
 	// Left over from before the uploader role: say so rather than let
 	// someone edit it and wonder why nothing changes.

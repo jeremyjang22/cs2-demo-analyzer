@@ -247,8 +247,6 @@ export interface UploadList {
   configured: boolean;
   maxBytes?: number;
   uploads: AdminUpload[];
-  /** False when the API has no pro catalogue, so "no pro found" means nothing. */
-  matchesPros?: boolean;
   processing?: { online: boolean };
 }
 
@@ -299,6 +297,26 @@ export interface SiteMember {
   steamid: string;
   name?: string;
   roles: Membership[];
+}
+
+/** A pro on the Pros tab: the catalogue entry, and the games it finds. */
+export interface ProRow {
+  slug: string;
+  name: string;
+  team?: string;
+  steamids: string[];
+  /** Catalogued single games any of their accounts played in. */
+  games: number;
+  /** The same, per account: one with none is most likely mistyped. */
+  accounts: Record<string, number>;
+}
+
+/** Adding (with slug) or changing (without) a pro. */
+export interface ProChange {
+  slug?: string;
+  name: string;
+  team: string;
+  steamids: string[];
 }
 
 export interface Access {

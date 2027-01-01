@@ -20,11 +20,14 @@ import { infoProblems, measure } from "./demo-info.mjs";
 const here = dirname(fileURLToPath(import.meta.url));
 const dataRoot = join(here, "..", "public", "data");
 
-// The pro catalog, committed beside the app that shows it. Which pros a demo
-// contains is worked out here from its roster, never tagged by hand: a pro
-// match with ten catalogued players lands on all ten pages without anyone
-// listing it ten times.
-const catalog = JSON.parse(await readFile(join(here, "..", "src", "pros.json"), "utf8"));
+// The pro catalogue, for local development only. The deployed site's comes
+// from the database (the dashboard's Pros tab), written into the index the
+// same way by packages/catalog; this file stands in for those rows on a
+// machine with no database, and changing it changes nothing anywhere else.
+// Which pros a demo contains is worked out here from its roster, never
+// tagged by hand: a pro match with ten catalogued players lands on all ten
+// pages without anyone listing it ten times.
+const catalog = JSON.parse(await readFile(join(here, "pros.local.json"), "utf8"));
 const proOf = new Map();
 for (const pro of catalog.pros ?? []) {
   for (const id of pro.steamids ?? []) proOf.set(String(id), pro.slug);
@@ -95,7 +98,8 @@ if (problems.length) {
 }
 
 demos.sort((a, b) => a.name.localeCompare(b.name));
-await writeFile(join(dataRoot, "index.json"), JSON.stringify({ demos }, null, 2) + "\n");
+// The catalogue beside the demos, as the published index carries it.
+await writeFile(join(dataRoot, "index.json"), JSON.stringify({ demos, pros: catalog.pros ?? [] }, null, 2) + "\n");
 console.log(`demo index: ${demos.length} demo(s) -> public/data/index.json`);
 if (undeclared.length) {
   console.warn(`  no visibility declared, so private to nobody once published: ${undeclared.join(", ")}`);
@@ -108,6 +112,6 @@ if (orphaned.length) {
 async function writeEmpty() {
   const { mkdir } = await import("node:fs/promises");
   await mkdir(dataRoot, { recursive: true });
-  await writeFile(join(dataRoot, "index.json"), JSON.stringify({ demos: [] }, null, 2) + "\n");
+  await writeFile(join(dataRoot, "index.json"), JSON.stringify({ demos: [], pros: catalog.pros ?? [] }, null, 2) + "\n");
   console.log("demo index: no exports found, wrote an empty index");
 }

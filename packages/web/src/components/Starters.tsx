@@ -10,8 +10,8 @@ import {
   type Side, type Source, type Start,
 } from "../starters";
 import { posAt, yawAt } from "../track";
-import { loadPayload } from "../payload";
-import { mapLabel, PROS, proBySlug } from "../pros";
+import { loadPayload, loadPros } from "../payload";
+import { mapLabel, proBySlug, type Pro } from "../pros";
 import type { Payload } from "../types";
 
 interface Props {
@@ -72,6 +72,8 @@ export default function Starters({ demos, player: wantPlayer, pro: wantPro, side
   const [focus, setFocus] = useState<string | null>(null);
   /** Up to two rounds picked to open side by side in the compare view. */
   const [pick, setPick] = useState<string[]>([]);
+  /** The pro catalogue, from the index: whose starts a pro's set shows. */
+  const [catalogue, setCatalogue] = useState<Pro[]>([]);
 
   const [t, setT] = useState(wantT ?? 0);
   const [playing, setPlaying] = useState(false);
@@ -83,9 +85,12 @@ export default function Starters({ demos, player: wantPlayer, pro: wantPro, side
   const demoKey = demos.join(",");
   useEffect(() => {
     let cancelled = false;
-    Promise.allSettled(demos.map((name) => loadPayload(name).then((payload) => ({ name, payload }))))
-      .then((results) => {
+    // Without the catalogue the page still works, by player rather than pro.
+    const pros = loadPros().catch((): Pro[] => []);
+    Promise.all([Promise.allSettled(demos.map((name) => loadPayload(name).then((payload) => ({ name, payload })))), pros])
+      .then(([results, catalogue]) => {
         if (cancelled) return;
+        setCatalogue(catalogue);
         const ok = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
         if (ok.length === 0) {
           setError(`none of the demos could be loaded (${demos.join(", ")})`);
@@ -102,7 +107,7 @@ export default function Starters({ demos, player: wantPlayer, pro: wantPro, side
         ]);
 
         const present = new Set(playersIn(same).map((p) => p.id));
-        const pro = proBySlug(wantPro);
+        const pro = proBySlug(catalogue, wantPro);
         if (pro && pro.steamids.some((id) => present.has(id))) setWho(PRO_PREFIX + pro.slug);
         else setWho(wantPlayer && present.has(wantPlayer) ? wantPlayer : defaultPlayer(same));
 
@@ -118,7 +123,7 @@ export default function Starters({ demos, player: wantPlayer, pro: wantPro, side
 
   const base: Payload | null = sources?.[0]?.payload ?? null;
   const hz = base?.sample_hz ?? 4;
-  const pro = who.startsWith(PRO_PREFIX) ? proBySlug(who.slice(PRO_PREFIX.length)) : undefined;
+  const pro = who.startsWith(PRO_PREFIX) ? proBySlug(catalogue, who.slice(PRO_PREFIX.length)) : undefined;
   const ids = useMemo(() => (pro ? pro.steamids : who ? [who] : []), [pro, who]);
   const people = useMemo(() => (sources ? playersIn(sources) : []), [sources]);
   const starts = useMemo(
@@ -195,7 +200,7 @@ export default function Starters({ demos, player: wantPlayer, pro: wantPro, side
     [CT]: startsFor(sources, ids, CT).length,
   };
   const present = new Set(people.map((p) => p.id));
-  const prosHere = PROS.filter((p) => p.steamids.some((id) => present.has(id)));
+  const prosHere = catalogue.filter((p) => p.steamids.some((id) => present.has(id)));
   const single = sources.length === 1 ? sources[0].name : null;
   const toggle = (key: string) =>
     setHidden((h) => {

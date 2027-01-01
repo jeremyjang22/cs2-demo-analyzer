@@ -55,8 +55,11 @@ func main() {
 func run() error {
 	host, _ := os.Hostname()
 	var (
-		env     = flag.String("env", filepath.Join("api", ".env"), "settings file, for DATABASE_URL and R2_* not already set")
-		pros    = flag.String("pros", filepath.Join("web", "src", "pros.json"), "the pro catalogue, read again for every publish")
+		env = flag.String("env", filepath.Join("api", ".env"), "settings file, for DATABASE_URL and R2_* not already set")
+		// Before the pro catalogue moved into the database (#20) the
+		// scheduled task passed its file here. Accepted and ignored, so a
+		// task registered then still starts the worker built now.
+		_       = flag.String("pros", "", "ignored: the pro catalogue is in the database")
 		radar   = flag.String("radar", filepath.Join("..", "assets", "radar"), "radar overview images and .txt files")
 		scratch = flag.String("scratch", filepath.Join(os.TempDir(), "cs2-demo-worker"), "where a job's files go while it runs")
 		logDir  = flag.String("log-dir", "", "also write the log to a file a day in this folder, keeping two weeks")
@@ -80,7 +83,7 @@ func run() error {
 	}
 	// Absolute, because the child process is given them and the scheduled
 	// task's working directory is not something to rely on twice.
-	for _, p := range []*string{radar, pros, scratch} {
+	for _, p := range []*string{radar, scratch} {
 		abs, err := filepath.Abs(*p)
 		if err != nil {
 			return err
@@ -94,7 +97,7 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	pub, err := catalog.FromEnv(ctx, *pros)
+	pub, err := catalog.FromEnv(ctx)
 	if err != nil {
 		return err
 	}
@@ -109,14 +112,11 @@ func run() error {
 		Store:   pub.Store,
 		Process: worker.Subprocess(exe, "process", "-radar", *radar),
 		Publish: func(ctx context.Context, dir string, out io.Writer) error {
-			// Read each time, so a pro added to the catalogue is matched in
-			// the next upload without restarting the worker.
-			p, err := catalog.LoadPros(*pros)
-			if err != nil {
-				return err
-			}
-			pub.Pros, pub.Log = p, out
-			_, err = pub.Put(ctx, []string{dir})
+			// The pro catalogue is read from the database by every
+			// publish, so a pro added on the dashboard is matched in the
+			// next upload without touching the worker.
+			pub.Log = out
+			_, err := pub.Put(ctx, []string{dir})
 			return err
 		},
 		Log: log,

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 )
@@ -41,8 +40,8 @@ type Row struct {
 
 // NewEntry is a row as the index shows it. Which pros the demo contains is
 // worked out here, from the roster, never stored or tagged by hand: adding a
-// pro to pros.json lists their existing games the next time the index is
-// generated.
+// pro, or an account of theirs, lists their existing games the next time the
+// index is generated.
 func NewEntry(r Row, pros Pros) Entry {
 	kind := r.Kind
 	if kind == "" {
@@ -61,7 +60,15 @@ func NewEntry(r Row, pros Pros) Entry {
 // formatted as index-demos wrote it, so a diff against the old file shows
 // only what actually changed. It refuses a row with problems rather than
 // publishing it wider or narrower than whoever declared it meant.
-func Index(rows []Row, pros Pros) ([]byte, error) {
+//
+// The pro catalogue goes in the same file, beside the demos matched against
+// it: the site reads the two together, so they can never disagree about who
+// is a pro, and a pro added in the dashboard is on the site with the next
+// index - no deploy. Who they are is not private (the list was in the site's
+// bundle before it moved to the database), so the Worker passes it to every
+// viewer as it is.
+func Index(rows []Row, catalogue []Pro) ([]byte, error) {
+	pros := ProsOf(catalogue)
 	var problems []string
 	entries := make([]Entry, 0, len(rows))
 	for _, r := range rows {
@@ -80,9 +87,13 @@ func Index(rows []Row, pros Pros) ([]byte, error) {
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
+	if catalogue == nil {
+		catalogue = []Pro{}
+	}
 	if err := enc.Encode(struct {
 		Demos []Entry `json:"demos"`
-	}{entries}); err != nil {
+		Pros  []Pro   `json:"pros"`
+	}{entries, catalogue}); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
@@ -97,44 +108,4 @@ func compareNames(a, b string) int {
 		return c
 	}
 	return strings.Compare(a, b)
-}
-
-// Pros maps every steamid in the pro catalogue (packages/web/src/pros.json)
-// to its pro's slug. Pros play on alternates, so one pro has several.
-type Pros map[string]string
-
-// LoadPros reads the pro catalogue.
-func LoadPros(path string) (Pros, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("pro catalogue: %w", err)
-	}
-	var doc struct {
-		Pros []struct {
-			Slug     string   `json:"slug"`
-			SteamIDs []string `json:"steamids"`
-		} `json:"pros"`
-	}
-	if err := json.Unmarshal(b, &doc); err != nil {
-		return nil, fmt.Errorf("pro catalogue %s: %w", path, err)
-	}
-	pros := Pros{}
-	for _, p := range doc.Pros {
-		for _, id := range p.SteamIDs {
-			pros[id] = p.Slug
-		}
-	}
-	return pros, nil
-}
-
-// In is the pros among ids: each slug once, sorted.
-func (p Pros) In(ids []string) []string {
-	out := []string{}
-	for _, id := range ids {
-		if slug, ok := p[id]; ok && !slices.Contains(out, slug) {
-			out = append(out, slug)
-		}
-	}
-	slices.Sort(out)
-	return out
 }

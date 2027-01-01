@@ -82,8 +82,10 @@ What a row holds, split the way `info.json` already splits it:
 - **Measured** from the payload when it is built: map, rounds, players, length,
   score, every player's K/D/A/ADR, the roster. Stored as `summary jsonb`, the
   measured half of an index entry. Which pros a demo contains is NOT stored:
-  it is matched against `pros.json` when the index is generated, so adding a
-  pro to the catalogue lists their existing games without reprocessing.
+  it is matched against the pro catalogue (`pros`, `pro_accounts`) when the
+  index is generated, so adding a pro on the dashboard lists their existing
+  games without reprocessing. The index carries the catalogue too, and the
+  site reads the list of pros from it.
 
 Hand-published demos (`demo-export` from a machine that has the `.dem`) go
 through the same table, so there is one path to the site, not two.

@@ -8,6 +8,7 @@
  * (a reload, or picking the demo again) actually retries.
  */
 
+import type { Pro } from "./pros";
 import { assertPayload, type Payload } from "./types";
 
 const cache = new Map<string, Promise<Payload>>();
@@ -82,24 +83,56 @@ export interface DemoSummary {
   seconds: number;
 }
 
-let index: Promise<DemoSummary[]> | null = null;
+/**
+ * data/index.json: the demos this viewer may see, and the pro catalogue they
+ * were matched against. One file, written together from the database
+ * (packages/catalog), so the list of pros and each demo's `pros` can never
+ * disagree - and a pro added on the dashboard is here with the next index,
+ * no deploy.
+ */
+export interface Catalogue {
+  demos: DemoSummary[];
+  pros: Pro[];
+}
+
+let index: Promise<Catalogue> | null = null;
 
 /**
- * The published demo list. A missing index is the normal state before anything
- * is published, so it reads as an empty list rather than an error.
+ * The published catalogue, fetched once and shared. A missing index is the
+ * normal state before anything is published, so it reads as empty rather
+ * than as an error; so does an index from before the pros went in it.
  */
-export function loadIndex(): Promise<DemoSummary[]> {
+export function loadCatalogue(): Promise<Catalogue> {
   if (!index) {
     index = fetch(`${import.meta.env.BASE_URL}data/index.json`)
       .then((r) => {
-        if (r.status === 404) return { demos: [] };
+        if (r.status === 404) return {};
         if (!r.ok) throw new Error(`could not load the demo list (HTTP ${r.status})`);
         return r.json();
       })
-      .then((data: { demos?: DemoSummary[] }) => data.demos ?? []);
+      .then(catalogueOf);
     index.catch(() => { index = null; });
   }
   return index;
+}
+
+/** An index.json as the page uses it; anything missing is empty. */
+export function catalogueOf(data: unknown): Catalogue {
+  const d = (typeof data === "object" && data !== null ? data : {}) as { demos?: unknown; pros?: unknown };
+  return {
+    demos: Array.isArray(d.demos) ? (d.demos as DemoSummary[]) : [],
+    pros: Array.isArray(d.pros) ? (d.pros as Pro[]) : [],
+  };
+}
+
+/** The published demo list. */
+export function loadIndex(): Promise<DemoSummary[]> {
+  return loadCatalogue().then((c) => c.demos);
+}
+
+/** The pros the site has a section for. */
+export function loadPros(): Promise<Pro[]> {
+  return loadCatalogue().then((c) => c.pros);
 }
 
 /** The list fetched afresh: one of your uploads has just been published. */
