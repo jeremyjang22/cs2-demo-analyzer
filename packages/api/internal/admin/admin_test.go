@@ -347,7 +347,7 @@ func TestAccessChanges(t *testing.T) {
 		t.Errorf("an observer may grant %v", g)
 	}
 	_, a = call(t, h, owner, "GET", "/admin/access", "")
-	if g := a["you"].(map[string]any)["grantable"].([]any); len(g) != 4 {
+	if g := a["you"].(map[string]any)["grantable"].([]any); len(g) != 5 { // the five built-in roles
 		t.Errorf("an owner may grant %v", g)
 	}
 	if n := len(a["admins"].([]any)); n != 2 {

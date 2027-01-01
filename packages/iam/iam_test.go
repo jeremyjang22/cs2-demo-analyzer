@@ -240,7 +240,8 @@ func TestGrantRevokeAndEscalation(t *testing.T) {
 	for _, e := range log {
 		actions = append(actions, e.Action)
 	}
-	want := []string{"member.revoke", "admin.revoke", "admin.grant", "admin.grant", "member.grant", "admin.grant", "admin.grant"}
+	// newest first; the pro-viewer grant and revoke sit above the uploader grant
+	want := []string{"member.revoke", "admin.revoke", "admin.grant", "admin.grant", "member.revoke", "member.grant", "member.grant", "admin.grant", "admin.grant"}
 	if !slices.Equal(actions, want) {
 		t.Fatalf("audit log %v, want %v (refusals write nothing)", actions, want)
 	}
