@@ -30,6 +30,8 @@ interface Props {
   focus: string | null;
   onHover: (key: string | null) => void;
   onSpawn: (name: string) => void;
+  /** A click on the route of a round with a recorded POV: watch it. */
+  onPlay?: (key: string) => void;
 }
 
 /** [x, y, h] of the part of the view showing: zoom and pan keep the view's shape. */
@@ -145,7 +147,7 @@ export default function RoundsMap(props: Props) {
 
       <g>
         {routeRows.map((r) => (
-          <Route key={r.key} r={r} v={v} u={u} faint={mode === "replay"} focus={focus} marks={mode === "routes"} onHover={props.onHover} />
+          <Route key={r.key} r={r} v={v} u={u} faint={mode === "replay"} focus={focus} marks={mode === "routes"} onHover={props.onHover} onPlay={props.onPlay} />
         ))}
       </g>
 
@@ -192,9 +194,11 @@ function Cross({ p, v, d, w }: { p: Pt; v: View; d: number; w: number }) {
 }
 
 /** One round's route: where they went, where they fell or ended alive, and whom they killed from where. */
-function Route({ r, v, u, faint, focus, marks, onHover }: {
+function Route({ r, v, u, faint, focus, marks, onHover, onPlay }: {
   r: Row; v: View; u: number; faint: boolean; focus: string | null; marks: boolean; onHover: (key: string | null) => void;
+  onPlay?: (key: string) => void;
 }) {
+  const play = r.clip && onPlay ? () => onPlay(r.key) : undefined;
   const c = SIDE_COLOR[r.side] ?? "#aaa";
   const parts = runs(r.path);
   const end = r.path[r.path.length - 1];
@@ -219,8 +223,10 @@ function Route({ r, v, u, faint, focus, marks, onHover }: {
       ))}
       {/* a wide invisible line over each stretch, so the route is easy to point at */}
       {parts.map((run, i) => (
-        <polyline key={`hit${i}`} className="hit" points={pts(v, run)} strokeWidth={u * 3}
-          onPointerEnter={() => onHover(r.key)} onPointerLeave={() => onHover(null)} />
+        <polyline key={`hit${i}`} className={`hit${play ? " play" : ""}`} points={pts(v, run)} strokeWidth={u * 3}
+          onPointerEnter={() => onHover(r.key)} onPointerLeave={() => onHover(null)} onClick={play}>
+          {play && <title>Watch this round from their point of view</title>}
+        </polyline>
       ))}
     </g>
   );

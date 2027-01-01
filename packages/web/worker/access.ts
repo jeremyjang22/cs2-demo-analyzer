@@ -167,10 +167,14 @@ export function cacheControl(entry: Access | undefined): string {
  * case rather than as some demo's.
  */
 export function demoOfKey(key: string): string | null {
-  const m = /^data\/([^/]+)\/[^/]+$/.exec(key);
-  if (!m) return null;
-  const name = m[1];
-  // "." and ".." would name a directory, not a demo; R2 keys are flat strings
-  // so they could not escape anything, but they can never match an entry.
-  return name === "." || name === ".." ? null : name;
+  // Any depth inside the folder: a game's POV clips are
+  // data/<demo>/pov/<steamid>/<round>.mp4 (packages/povclips), and everything
+  // in the folder is the game's to gate.
+  const parts = key.split("/");
+  if (parts.length < 3 || parts[0] !== "data") return null;
+  // No empty, "." or ".." segment anywhere: they would name a directory, not
+  // a file. R2 keys are flat strings, so nothing could escape the folder, but
+  // such a key is never one we wrote and is answered as nobody's.
+  if (parts.slice(1).some((p) => p === "" || p === "." || p === "..")) return null;
+  return parts[1];
 }

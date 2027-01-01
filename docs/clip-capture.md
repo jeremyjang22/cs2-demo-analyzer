@@ -136,6 +136,30 @@ while the player is dead. There is deliberately no aim indicator: an earlier
 version drew one from view angle changes, but the POV camera already shows
 where the player is aiming, so it added nothing on video.
 
+## 5. On the site
+
+A pro's Rounds tab plays round clips (kind `pov`, or `round`) from the
+site: the POV view, with a playlist of the rounds the filters leave and a
+radar drawn over the video from the game's own tracks. To put them there,
+from the machine holding the recordings, once the game is catalogued:
+
+```powershell
+cd packages
+go run ./demo-catalog clips -list D:\nyadt\clips\m0nesy-pov\clips.json `
+    -videos D:\nyadt\videos\m0nesy-pov -ffmpeg "C:\...\ffmpeg.exe" -dry-run
+```
+
+`-dry-run` says which clips it found and which it did not; without it, each
+found clip is re-encoded to 720p60 (about 23 MB a minute, cached in
+`out/_clips`, so a second run only uploads) and put beside the game in R2,
+and the game's `clips.json` is merged and put last. A round recorded twice
+uses the newest recording. `-env` picks the environment, as for `put`.
+
+The clips follow the game's visibility: the Worker gates every file in a
+game's folder by the game's index entry. The page places a clip in its round
+by the round's `freeze_end` in `rounds.json`, so a game exported before that
+field existed shows no clips until it is exported and put again.
+
 ## Known problems (November 2026)
 
 Found on the first real run, CS Demo Manager 3.20.1, HLAE 2.193.0:

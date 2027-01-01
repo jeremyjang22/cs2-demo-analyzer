@@ -61,6 +61,10 @@ type Player struct {
 type Round struct {
 	N      int32  `json:"n"`
 	Winner string `json:"winner"` // T, CT, or "" for a draw or unknown
+	// FreezeEnd is the tick every time in the file counts from: a POV clip
+	// (packages/povclips) says its start as a tick, and this places it in the
+	// round.
+	FreezeEnd int32 `json:"freeze_end"`
 	// Plant is when the bomb was first planted, in seconds from freeze end,
 	// and where; nil when it was not.
 	Plant *Plant `json:"plant,omitempty"`
@@ -273,7 +277,7 @@ func (b *Builder) Round(r *collector.Round) error {
 	m := r.Meta
 	tr := newTracks(r.Ticks)
 
-	round := Round{N: m.Number, Winner: side(m.Winner)}
+	round := Round{N: m.Number, Winner: side(m.Winner), FreezeEnd: m.FreezeEndTick}
 	for _, s := range r.Bomb {
 		if s.State == collector.BombPlanted {
 			round.Plant = &Plant{T: b.seconds(s.Tick, m.FreezeEndTick), Site: s.Site}

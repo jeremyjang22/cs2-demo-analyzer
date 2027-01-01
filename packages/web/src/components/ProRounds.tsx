@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DemoSummary } from "../payload";
+import { loadClips, type ClipList } from "../pov";
 import { demoLabel, mapLabel, type Pro } from "../pros";
 import {
   bySpawn, clock, duration, groupsFor, homeView, loadRounds, optionCounts, passes, proRounds, toggle,
   type Filters, type Group, type HeatMode, type Row, type RoundsFile,
 } from "../rounds";
+import PovPlayer, { type PlayRequest } from "./PovPlayer";
 import RoundsMap, { SIDE_COLOR, type MapMode, type Trail } from "./RoundsMap";
 import Segmented from "./Segmented";
 
@@ -14,7 +16,7 @@ interface Props {
   demos: DemoSummary[];
 }
 
-type Loaded = { files: RoundsFile[]; missing: string[]; error: string | null };
+type Loaded = { files: RoundsFile[]; clips: Map<string, ClipList>; missing: string[]; error: string | null };
 
 /**
  * A pro's rounds: every round they played in the games given, labelled and
@@ -23,7 +25,8 @@ type Loaded = { files: RoundsFile[]; missing: string[]; error: string | null };
  *
  * Each game's rounds.json is loaded and the games combined here, so the tab
  * always covers exactly the games this viewer may open: the Worker refuses
- * the rest, as it refuses their payloads.
+ * the rest, as it refuses their payloads. So with each game's clips.json: the
+ * rounds recorded from their point of view, which the POV view plays.
  */
 export default function ProRounds({ pro, demos }: Props) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -33,7 +36,7 @@ export default function ProRounds({ pro, demos }: Props) {
     let live = true;
     setLoaded(null);
     const list = names ? names.split("\n") : [];
-    Promise.allSettled(list.map(loadRounds)).then((results) => {
+    Promise.all([Promise.allSettled(list.map(loadRounds)), Promise.allSettled(list.map(loadClips))]).then(([results, clipResults]) => {
       if (!live) return;
       const files: RoundsFile[] = [], missing: string[] = [];
       let error: string | null = null;
@@ -42,12 +45,16 @@ export default function ProRounds({ pro, demos }: Props) {
         else if (r.status === "fulfilled") missing.push(list[i]);
         else error = String(r.reason);
       });
-      setLoaded({ files, missing, error });
+      // A game without clips is the usual case, and a clip list that fails
+      // to load costs only its videos: neither is worth a warning.
+      const clips = new Map<string, ClipList>();
+      clipResults.forEach((r, i) => { if (r.status === "fulfilled" && r.value) clips.set(list[i], r.value); });
+      setLoaded({ files, clips, missing, error });
     });
     return () => { live = false; };
   }, [names]);
 
-  const maps = useMemo(() => (loaded ? proRounds(loaded.files, pro.steamids) : []), [loaded, pro.steamids]);
+  const maps = useMemo(() => (loaded ? proRounds(loaded.files, pro.steamids, loaded.clips) : []), [loaded, pro.steamids]);
   const labels = useMemo(() => new Map(demos.map((d) => [d.name, demoLabel(d)])), [demos]);
 
   if (!loaded) return <p className="home-empty muted">Loading {pro.name}'s rounds…</p>;
@@ -74,8 +81,17 @@ function Rounds({ pro, maps, labels }: { pro: Pro; maps: ReturnType<typeof proRo
   const groups = useMemo(() => groupsFor(m), [m]);
   const view = useMemo(() => homeView(m), [m]);
 
-  const shown = useMemo(() => m.rows.filter((r) => passes(r, groups, filters)), [m, groups, filters]);
-  const spawnBase = useMemo(() => m.rows.filter((r) => passes(r, groups, filters, "spawn")), [m, groups, filters]);
+  // The map, or the rounds recorded from their point of view. In the POV
+  // view every count is of recorded rounds, so a filter never offers rounds
+  // there is nothing to play for.
+  const recorded = useMemo(() => m.rows.filter((r) => r.clip), [m]);
+  const [screen, setScreen] = useState<"map" | "pov">("map");
+  const pov = screen === "pov" && recorded.length > 0;
+  const base = pov ? recorded : m.rows;
+  const [request, setRequest] = useState<PlayRequest | null>(null);
+
+  const shown = useMemo(() => base.filter((r) => passes(r, groups, filters)), [base, groups, filters]);
+  const spawnBase = useMemo(() => base.filter((r) => passes(r, groups, filters, "spawn")), [base, groups, filters]);
   const atSpawn = useMemo(() => {
     const c = new Map<string, number>();
     for (const r of spawnBase) c.set(r.spawn, (c.get(r.spawn) ?? 0) + 1);
@@ -95,7 +111,12 @@ function Rounds({ pro, maps, labels }: { pro: Pro; maps: ReturnType<typeof proRo
   const pickSpawn = (name: string) =>
     setFilters({ ...filters, spawn: picked.length === 1 && picked[0] === name ? [] : [name] });
 
-  const replay = useReplay(shown, mode === "replay");
+  const replay = useReplay(shown, !pov && mode === "replay");
+  // From the map to the video: from the replay's moment when it is showing.
+  const play = (key: string) => {
+    setScreen("pov");
+    setRequest({ key, at: mode === "replay" ? replay.t : undefined, n: (request?.n ?? 0) + 1 });
+  };
 
   return (
     <div className="pro-rounds">
@@ -103,29 +124,41 @@ function Rounds({ pro, maps, labels }: { pro: Pro; maps: ReturnType<typeof proRo
         <div className="rounds-maps" role="group" aria-label="Map">
           {maps.map((x) => (
             <button key={x.map} type="button" aria-pressed={x.map === m.map} onClick={() => setMapName(x.map)}>
-              {mapLabel(x.map)}<span className="n">{x.rows.length}</span>
+              {mapLabel(x.map)}<span className="n">{pov ? x.rows.filter((r) => r.clip).length : x.rows.length}</span>
             </button>
           ))}
         </div>
       )}
       <p className="subject">
         <b>{pro.name}'s</b> {plural(m.rows.length, "round")} on {mapLabel(m.map)}, from {plural(new Set(m.rows.map((r) => r.demo)).size, "game")}.
-        Spawns are numbered north to south on the radar, then west to east.
+        {recorded.length > 0 && <> {plural(recorded.length, "round")} recorded from their point of view.</>}
+        {" "}Spawns are numbered north to south on the radar, then west to east.
       </p>
+
+      {recorded.length > 0 && (
+        <div className="rounds-screen">
+          <Segmented grow={false} value={pov ? "pov" : "map"} onChange={setScreen} options={[
+            { value: "map", label: "Map" }, { value: "pov", label: `POV (${recorded.length})` },
+          ]} />
+        </div>
+      )}
 
       <div className="filters rounds-filters">
         {groups.map((g) => (
           <MultiSelect key={g.key} group={g} value={filters[g.key] ?? []}
-            counts={optionCounts(m.rows, groups, filters, g)}
+            counts={optionCounts(base, groups, filters, g)}
             name={g.key === "demo" ? (v) => labels.get(v) ?? v : undefined}
             onToggle={(v) => setFilters(toggle(filters, g.key, v))} />
         ))}
         {Object.values(filters).some((v) => v && v.length) && (
           <button type="button" className="clear" onClick={() => setFilters({})}>Clear filters</button>
         )}
-        <span className="muted rounds-count">{shown.length} of {m.rows.length} rounds</span>
+        <span className="muted rounds-count">{shown.length} of {plural(base.length, pov ? "recorded round" : "round")}</span>
       </div>
 
+      {pov ? (
+        <PovPlayer rows={shown} labels={labels} self={pro.steamids} request={request} describe={(r) => describe(r, labels)} />
+      ) : (
       <div className="rounds-layout">
         <section className="rounds-card">
           <div className="rounds-ctl">
@@ -144,10 +177,15 @@ function Rounds({ pro, maps, labels }: { pro: Pro; maps: ReturnType<typeof proRo
           <RoundsMap
             m={m} view={view} rows={shown} atSpawn={atSpawn} picked={picked} sides={filters.side ?? []}
             mode={mode} heat={heat} t={replay.t} trail={replay.trail} focus={focus}
-            onHover={setHover} onSpawn={pickSpawn}
+            onHover={setHover} onSpawn={pickSpawn} onPlay={play}
           />
           <p className="rounds-note muted">
             {focusRow ? describe(focusRow, labels) : note(mode, heat, shown, picked)}
+            {focusRow?.clip && (
+              <button type="button" className="pov-btn watch" onClick={() => play(focusRow.key)}>
+                ▶ Watch POV{mode === "replay" ? ` from ${clock(replay.t)}` : ""}
+              </button>
+            )}
           </p>
         </section>
 
@@ -158,6 +196,7 @@ function Rounds({ pro, maps, labels }: { pro: Pro; maps: ReturnType<typeof proRo
             onHover={setHover} onPin={(k) => setPinned(pinned === k ? null : k)} />
         </aside>
       </div>
+      )}
     </div>
   );
 }
@@ -252,7 +291,7 @@ function SpawnTable({ rows, m, picked, onPick }: { rows: Row[]; m: ReturnType<ty
   );
 }
 
-const STRONG = new Set(["opening kill", "opening death", "2k", "3k", "4k", "ace"]);
+const STRONG = new Set(["opening kill", "opening death", "2k", "3k", "4k", "ace", "POV"]);
 
 function tags(r: Row): string[] {
   const t = [r.buy, `vs ${r.vs}`];
@@ -263,6 +302,7 @@ function tags(r: Row): string[] {
   for (const c of r.classes) t.push(`${c} kill`);
   if (r.saved) t.push("save");
   t.push(r.won ? "won" : "lost");
+  if (r.clip) t.push("POV");
   return t;
 }
 

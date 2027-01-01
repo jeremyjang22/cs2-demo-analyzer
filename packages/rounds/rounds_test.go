@@ -129,6 +129,9 @@ func TestInstancesLabelTheRound(t *testing.T) {
 	if d.Death == nil || d.Death.T != 3 {
 		t.Errorf("dave's death is his first row, not the repeat at round end: %+v", d.Death)
 	}
+	if f.Rounds[0].FreezeEnd != 1000 {
+		t.Errorf("freeze end tick: %d", f.Rounds[0].FreezeEnd)
+	}
 	if f.Rounds[0].Plant == nil || f.Rounds[0].Plant.Site != "A" || f.Rounds[0].Plant.T != 1.6 {
 		t.Errorf("plant: %+v", f.Rounds[0].Plant)
 	}

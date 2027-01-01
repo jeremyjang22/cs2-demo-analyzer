@@ -34,7 +34,10 @@ function bucket(files: Record<string, Uint8Array>) {
 
 const env = {
   ASSETS: { fetch: async () => new Response("app") },
-  DEMOS: bucket({ "data/sample/clip.mp4": CLIP, "data/theirs/clip.mp4": CLIP }),
+  DEMOS: bucket({
+    "data/sample/clip.mp4": CLIP, "data/theirs/clip.mp4": CLIP,
+    "data/sample/pov/76561198000000001/18.mp4": CLIP, "data/theirs/pov/76561198000000001/18.mp4": CLIP,
+  }),
   API_ORIGIN: "https://api.example",
 } as unknown as Parameters<typeof worker.fetch>[1];
 
@@ -93,6 +96,14 @@ describe("serving a clip in ranges", () => {
       expect(res.status).toBe(404);
       expect(res.headers.get("content-range")).toBeNull();
     }
+  });
+
+  // Where packages/povclips puts a clip: deeper in the game's folder, and
+  // gated by the game.
+  it("serves a POV clip from inside the game's folder, to whoever may open the game", async () => {
+    const res = await get("/data/sample/pov/76561198000000001/18.mp4", { range: "bytes=0-9" });
+    expect(res.status).toBe(206);
+    expect((await get("/data/theirs/pov/76561198000000001/18.mp4", { range: "bytes=0-9" })).status).toBe(404);
   });
 
   it("is 404 for a range of a file that is not there", async () => {

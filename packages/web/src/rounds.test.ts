@@ -81,6 +81,16 @@ describe("proRounds", () => {
     expect(r.classes).toEqual(["rifle"]);
   });
 
+  it("attaches a round's recorded clip, placed by the round's freeze end", () => {
+    const withClips = proRounds(
+      [file("g1", [inst({ r: 1 })], { rounds: [{ n: 1, winner: "T", freeze_end: 640 }] })],
+      [PRO],
+      new Map([["g1", { version: 1, demo: "g1", tick_rate: 64, clips: [{ steamid: PRO, round: 1, file: "pov/x/1.mp4", start_tick: 704, end_tick: 768, bytes: 1 }] }]]),
+    );
+    expect(withClips[0].rows[0].clip).toEqual({ url: "data/g1/pov/x/1.mp4", start: 1, dur: 1 });
+    expect(maps[0].rows[0].clip).toBeNull();
+  });
+
   it("labels deaths, and falls back to the route's end when the death has no position", () => {
     const r = maps[0].rows[1];
     expect(r.died && r.killedBy === "enemy" && r.deathWeapon === "AWP").toBe(true);
@@ -94,7 +104,7 @@ function row(over: Partial<Row>): Row {
     key: "d/1", demo: "d", map: "de_mirage", round: 1, side: "T", spawn: "T1", buy: "full", vs: "full",
     equip: 0, kills: 0, headshots: 0, weapons: [], classes: [], openingKill: false, openingDeath: false,
     died: false, deathT: 0, killedBy: "", deathWeapon: "", saved: false, won: true,
-    hz: 4, from: 0, path: [], killMarks: [], deathAt: null, ...over,
+    hz: 4, from: 0, path: [], killMarks: [], deathAt: null, clip: null, ...over,
   };
 }
 

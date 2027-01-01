@@ -59,6 +59,7 @@ notebook.
 | `packages/analytics/` | Go. Match statistics from one demo or many: weapon kills, opening kills, clutches, X-vs-Y conversion. |
 | `packages/demo-analytics/` | Go. Command-line wrapper around analytics. |
 | `packages/clip-list/` | Go. Picks moments worth recording (openings, multikills, clutches) and writes them as clip lists for the recording laptop. See `docs/clip-capture.md`. |
+| `packages/povclips/` | Go. A game's recorded rounds on the site: finds each round clip among the recordings, re-encodes it to 720p, and keeps the game's `clips.json`. `demo-catalog clips` runs it; a pro's Rounds tab plays them (`web/src/pov.ts`). |
 | `packages/clip-overlay/` | Go. Draws the player's keys and mouse buttons over recorded clips (ASS script, burnt in with FFmpeg). |
 | `packages/api/` | Go. Small HTTP server: Steam login, uploads into the processing queue (`internal/uploads`), the admin dashboard's endpoints (`internal/admin`, behind a Cloudflare Access check in `internal/cfaccess`), and the site's own telemetry (`internal/telemetry`). Talks to Postgres and R2. |
 | `packages/web/` | TypeScript + React. The viewer and the home page. |
@@ -112,6 +113,9 @@ go run ./demo-catalog publish -dry-run           # regenerate the index, say wha
 go run ./demo-catalog grant <steamid> uploader -note "who" # let someone upload; at once
 go run ./demo-catalog grant you@example.com owner  # the FIRST dashboard owner; then the Access tab
 go run ./demo-catalog members                   # admin accounts, then Steam accounts
+go run ./demo-catalog clips -list D:/clips/pov/clips.json -videos D:/videos/pov -ffmpeg <ffmpeg.exe>
+                                 # ^ publish the recorded round clips of catalogued
+                                 #   games: 720p, beside the game, plus its clips.json
 CATALOG_DATA=web/public/data go test ./catalog   # Go index == index-demos' on your demos
 TEST_DATABASE_URL=<throwaway, migrated> go test ./catalog   # the SQL
 
@@ -176,7 +180,10 @@ npm run set-info -- --dates-from ../../data [--dry-run] [--force]
 # web/scripts/pros.local.json instead. Publish one payload per demo: the
 # starters view combines a set in the browser, so a merged export is not
 # needed for any filter. So does a pro's Rounds tab, from each game's
-# rounds.json: every round of theirs on the whole map, by spawn.
+# rounds.json: every round of theirs on the whole map, by spawn, and from
+# each game's clips.json the rounds recorded from their point of view.
+# A clip is placed in its round by rounds.json's freeze_end: a game
+# exported before freeze_end existed shows no clips until it is re-exported.
 
 # --- web
 cd packages/web

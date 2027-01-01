@@ -12,6 +12,7 @@
  * pixels of the map's default radar image.
  */
 
+import { clipsByRound, type Clip, type ClipList } from "./pov";
 import { makeProjector } from "./radar";
 import type { RadarMeta } from "./types";
 
@@ -26,7 +27,8 @@ export interface RoundsFile {
   tick_rate: number;
   hz: number;
   players: { id: string; name: string }[];
-  rounds: { n: number; winner: string; plant?: { t: number; site: string } }[];
+  /** freeze_end is absent from files exported before clips needed it. */
+  rounds: { n: number; winner: string; freeze_end?: number; plant?: { t: number; site: string } }[];
   instances: Instance[];
 }
 
@@ -134,6 +136,8 @@ export interface Row {
   killMarks: KillMark[];
   /** Where they died; null when they did not, or it is not known. */
   deathAt: Pt | null;
+  /** Their recorded POV of the round; null when there is none. */
+  clip: Clip | null;
 }
 
 /** A spawn point on one map: where it is, and its name. */
@@ -210,7 +214,7 @@ export function weaponClass(weapon: string): string {
  * the map with most rounds first. `ids` is every account of theirs: a pro
  * pugs on alternates, and whichever is in a game is them.
  */
-export function proRounds(files: RoundsFile[], ids: readonly string[]): MapRounds[] {
+export function proRounds(files: RoundsFile[], ids: readonly string[], clips: ReadonlyMap<string, ClipList> = new Map()): MapRounds[] {
   const mine = new Set(ids);
   const byMap = new Map<string, RoundsFile[]>();
   for (const f of files) {
@@ -233,6 +237,10 @@ export function proRounds(files: RoundsFile[], ids: readonly string[]): MapRound
     const rows: Row[] = [];
     for (const g of games) {
       const names = new Map(g.players.map((p) => [p.id, p.name]));
+      const list = clips.get(g.demo);
+      const freezeEnds = new Map<number, number>();
+      for (const r of g.rounds) if (r.freeze_end !== undefined) freezeEnds.set(r.n, r.freeze_end);
+      const clipOf = list ? clipsByRound(list, g.demo, freezeEnds) : new Map<string, Clip>();
       for (const i of g.instances) {
         if (!mine.has(i.id) || (i.side !== "T" && i.side !== "CT")) continue;
         const path = i.x.map((x, k) => pt(x, i.y[k], Number(i.lvl[k] ?? 0)));
@@ -257,6 +265,7 @@ export function proRounds(files: RoundsFile[], ids: readonly string[]): MapRound
             t: k.t, from: pt(k.x, k.y, k.l), to: pt(k.vx, k.vy, k.vl), weapon: k.weapon,
           })),
           deathAt: !d ? null : d.pos ? pt(d.x, d.y, d.l) : path.length ? path[path.length - 1] : null,
+          clip: clipOf.get(`${i.id}/${i.r}`) ?? null,
         });
       }
     }

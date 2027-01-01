@@ -46,7 +46,8 @@ h1 { font-size: 15px; margin: 0; }
   color: var(--ink);
   border-color: var(--muted);
 }
-.seg button:hover, .pp:hover:not(:disabled) { border-color: var(--muted); }
+.seg button:hover:not(:disabled), .pp:hover:not(:disabled) { border-color: var(--muted); }
+.seg button:disabled { opacity: 0.4; cursor: not-allowed; }
 .seg button:focus-visible, .pp:focus-visible, .chips button:focus-visible,
 input:focus-visible { outline: 2px solid var(--ct); outline-offset: 2px; }
 .pp:disabled, input:disabled { opacity: 0.4; cursor: not-allowed; }
@@ -918,6 +919,39 @@ button.an-bar-row:focus-visible { outline: 2px solid var(--ct); outline-offset: 
 .replay-ctl .legend { list-style: none; padding: 0; margin: 10px 0 0; }
 .replay-ctl .legend li { display: flex; align-items: center; gap: 8px; margin: 5px 0; }
 .replay-ctl .legend svg { width: 18px; height: 18px; flex: none; }
+/* the POV view: their recorded rounds, played in turn, a radar over the video */
+.rounds-screen { margin: 0 0 10px; }
+.rounds-map .route .hit.play { cursor: pointer; }
+.pov-layout { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 18px; align-items: start; }
+@media (max-width: 1000px) { .pov-layout { grid-template-columns: 1fr; } }
+.pov-stage { position: relative; background: #000; border-radius: 6px; overflow: hidden; aspect-ratio: 16 / 9; }
+.pov-stage video { display: block; width: 100%; height: 100%; }
+.pov-empty { position: absolute; inset: 0; display: grid; place-items: center; font-size: 13px; }
+/* top left, over CS2's own radar: the game's, drawn from the tracks */
+.pov-radar { position: absolute; top: 8px; left: 8px; width: 22%; aspect-ratio: 1; border-radius: 6px; background: rgba(0, 0, 0, 0.55); pointer-events: none; }
+.pov-radar.two { width: 36%; aspect-ratio: 2; }
+.pov-radar.large { width: 34%; }
+.pov-radar.large.two { width: 56%; }
+.pov-ctl { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 10px; font-size: 12px; }
+.pov-ctl .lbl { min-width: 42px; }
+.pov-pos { font-variant-numeric: tabular-nums; font-size: 13px; }
+.pov-keys { margin-left: auto; }
+.pov-keys kbd {
+  display: inline-block; min-width: 16px; padding: 0 4px; margin: 0 1px; border: 1px solid var(--line);
+  border-bottom-width: 2px; border-radius: 4px; background: #242422; color: var(--ink); font: inherit; text-align: center;
+}
+.pov-btn {
+  padding: 5px 10px; background: #2c2c2a; color: var(--ink); border: 1px solid var(--line);
+  border-radius: 6px; font: inherit; font-size: 12px; cursor: pointer;
+}
+.pov-btn:hover:not(:disabled) { border-color: var(--muted); }
+.pov-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.pov-btn:focus-visible { outline: 2px solid var(--ct); outline-offset: 2px; }
+.pov-btn.watch { margin-left: 10px; border-color: var(--ct); background: #1d2a3a; }
+.pov-list-ctl { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+.pov-list-ctl .small { font-size: 12px; }
+.pov-list { max-height: calc(100vh - 260px); }
+.pov-list .l2 { font-size: 12px; }
 .pro-map-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin-bottom: 8px; }
 .pro-map-head .home-h2 { margin: 0; }
 .pro-map-head .muted { font-size: 12px; }
