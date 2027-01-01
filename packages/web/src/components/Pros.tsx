@@ -2,13 +2,14 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import DemoFilters from "./DemoFilters";
 import DemoTable from "./DemoTable";
 import NavBar from "./NavBar";
+import ProRounds from "./ProRounds";
 import {
   applyFilters, NO_FILTERS, proSubject, recordOf, sortDemos, type Filters, type Sort,
 } from "../demoTable";
 import { loadCatalogue, type DemoSummary } from "../payload";
 import { demoLabel, demosFor, facets, mapLabel, proBySlug, seesAllPros, type KindFilter, type Pro } from "../pros";
 import { LOGIN_HREF } from "../api";
-import { proHref, PROS_HREF, startersHref } from "../route";
+import { proHref, PROS_HREF, startersHref, type ProTab } from "../route";
 import { useMe } from "../useMe";
 
 /** The demos and the pro catalogue, which come together in the index. */
@@ -70,7 +71,7 @@ function Invitation() {
   if (auth.status !== "in" || seesAllPros(auth.me)) return null;
   return (
     <p className="signin">
-      You are seeing the sample. The rest of the pros' games are open to invited accounts.
+      You are seeing the sample. The rest of the pros' games, and their rounds, are open to invited accounts.
     </p>
   );
 }
@@ -125,6 +126,7 @@ interface ProProps {
   pro: string;
   map?: string;
   kind?: KindFilter;
+  tab?: ProTab;
 }
 
 /**
@@ -139,7 +141,8 @@ export function ProPage(props: ProProps) {
   return <SignedIn><ProGames {...props} /></SignedIn>;
 }
 
-function ProGames({ pro: slug, map: wantMap, kind: wantKind }: ProProps) {
+function ProGames({ pro: slug, map: wantMap, kind: wantKind, tab: wantTab }: ProProps) {
+  const [tab, setTab] = useState<ProTab>(wantTab ?? "games");
   const { demos, pros, error } = useIndex();
   const pro = pros ? proBySlug(pros, slug) : undefined;
   const [filters, setFilters] = useState<Filters>({
@@ -151,8 +154,8 @@ function ProGames({ pro: slug, map: wantMap, kind: wantKind }: ProProps) {
   // Map and kind stay in the URL, as before, so a filtered page can be shared.
   useEffect(() => {
     const kind = filters.kind === "pug" || filters.kind === "match" ? filters.kind : undefined;
-    history.replaceState(null, "", proHref(slug, filters.map || undefined, kind));
-  }, [slug, filters.map, filters.kind]);
+    history.replaceState(null, "", proHref(slug, filters.map || undefined, kind, tab));
+  }, [slug, filters.map, filters.kind, tab]);
 
   const theirs = useMemo(() => (demos ? demosFor(demos, slug) : []), [demos, slug]);
   const byMap = useMemo(() => {
@@ -183,7 +186,7 @@ function ProGames({ pro: slug, map: wantMap, kind: wantKind }: ProProps) {
   }
 
   return (
-    <div className="home pro-page">
+    <div className={`home pro-page${tab === "rounds" ? " wide" : ""}`}>
       <NavBar active="pros" />
       <header className="page-head">
         <a className="back" href={PROS_HREF}>← All pros</a>
@@ -192,10 +195,18 @@ function ProGames({ pro: slug, map: wantMap, kind: wantKind }: ProProps) {
       </header>
       <Invitation />
 
+      <div className="pro-tabs" role="tablist" aria-label={`${pro.name}'s page`}>
+        {([["games", "Games"], ["rounds", "Rounds"]] as const).map(([t, label]) => (
+          <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>{label}</button>
+        ))}
+      </div>
+
       {error && <p className="home-empty">{error}</p>}
       {!error && demos === null && <p className="home-empty muted">Loading…</p>}
 
-      {demos && (
+      {demos && tab === "rounds" && <ProRounds pro={pro} demos={theirs} />}
+
+      {demos && tab === "games" && (
         <>
           <p className="subject">Result, K/D/A and ADR are <b>{pro.name}'s</b>, from their side of each game.</p>
           {theirs.length > 1 && <DemoFilters demos={theirs} value={filters} onChange={setFilters} />}

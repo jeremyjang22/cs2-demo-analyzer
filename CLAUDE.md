@@ -17,7 +17,7 @@ smaller readable one, in stages, and each stage writes its result to disk.**
 data/foo.dem            670 MB   the recording CS2 made
    │  demo-export (Go) ──── -csv ───►  out/foo/   19 MB  11 CSVs + manifest.json
    ▼                                   (round-collector writes the same folder)
-public/data/foo/         1.2 MB  movement.json + analytics.json, 4 samples/second
+public/data/foo/         1.8 MB  movement.json + analytics.json + rounds.json, 4 samples/second
    │  fetched by the browser
    ▼
 packages/web                     the page that draws it
@@ -47,7 +47,8 @@ notebook.
 |---|---|
 | `packages/collector/` | Go. Reads a `.dem` and hands each round to a sink. The parsing core. `csvsink` writes the CSV folder; `csvsource` reads one back as the same rounds. |
 | `packages/payload/` | Go. Builds `movement.json` from rounds, as a sink — from a `.dem` or a CSV folder alike. |
-| `packages/export/` | Go. The build itself: a demo (or a CSV folder) to `movement.json` + `analytics.json`. What both commands below run. |
+| `packages/export/` | Go. The build itself: a demo (or a CSV folder) to `movement.json` + `analytics.json` + `rounds.json`. What both commands below run. |
+| `packages/rounds/` | Go. Builds `rounds.json`, as a sink: every player's every round, labelled (side, spawn, buys, opening duel, kills, death) with its route at 4 Hz. What a pro's Rounds tab reads, one file a game, combined in the browser (`web/src/rounds.ts`). |
 | `packages/demo-export/` | Go. A demo to the web app in one step from a terminal: the build, `info.json`, optionally published. |
 | `packages/worker/`, `packages/demo-worker/` | Go. Processes uploads: claims jobs from the queue, builds each in a child process, publishes it. On the owner's PC at login. See `docs/demo-worker.md`. |
 | `packages/catalog/` | Go. The list of demos the site shows: a `demos` row each in Postgres, and `data/index.json` generated from the rows - with the pro catalogue (`pros`, `pro_accounts`) beside them. Ports `index-demos`' measured fields; `testdata/` pins the two languages together. |
@@ -174,7 +175,8 @@ npm run set-info -- --dates-from ../../data [--dry-run] [--force]
 # they were already in. Local dev has no database: index-demos reads
 # web/scripts/pros.local.json instead. Publish one payload per demo: the
 # starters view combines a set in the browser, so a merged export is not
-# needed for any filter.
+# needed for any filter. So does a pro's Rounds tab, from each game's
+# rounds.json: every round of theirs on the whole map, by spawn.
 
 # --- web
 cd packages/web
@@ -317,7 +319,10 @@ change to the payload goes in Go. Change the Python too only to keep
 the demo data deploy separately. If you add a field to `movement.json`, the
 deployed site gets the new code immediately but keeps the old data until you
 publish it again (`demo-catalog put`). Make new fields optional in `types.ts` so an old
-payload degrades instead of crashing.
+payload degrades instead of crashing. The same goes for `rounds.json`, which
+carries a `version` the page checks: a game exported before it existed has
+none, and a pro's Rounds tab leaves that game out, and says so, until it is
+re-exported.
 
 **Supabase gives you three connection strings; use the session pooler.**
 Port 5432 on `*.pooler.supabase.com`, for the API and for migrations alike. The

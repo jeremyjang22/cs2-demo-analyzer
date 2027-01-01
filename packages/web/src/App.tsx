@@ -57,7 +57,7 @@ export default function App() {
   }
   if (route.view === "pros") return <ProsIndex />;
   if (route.view === "pro") {
-    return <ProPage key={route.pro} pro={route.pro} map={route.map} kind={route.kind} />;
+    return <ProPage key={route.pro} pro={route.pro} map={route.map} kind={route.kind} tab={route.tab} />;
   }
 
   // Keyed by demo so switching demos remounts rather than trying to reconcile

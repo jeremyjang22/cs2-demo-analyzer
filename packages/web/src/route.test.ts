@@ -152,6 +152,12 @@ describe("pros routes", () => {
     expect(proHref("x", undefined, "all")).toBe("?view=pro&pro=x");
   });
 
+  it("keeps the Rounds tab in the URL, and the Games tab implicit", () => {
+    expect(routeFrom(proHref("m0nesy", undefined, undefined, "rounds"))).toEqual({ view: "pro", pro: "m0nesy", tab: "rounds" });
+    expect(proHref("x", undefined, undefined, "games")).toBe("?view=pro&pro=x");
+    expect(routeFrom("?view=pro&pro=x&tab=nonsense")).toEqual({ view: "pro", pro: "x" });
+  });
+
   it("sends a pro page with no pro to the list", () => {
     expect(routeFrom("?view=pro")).toEqual({ view: "pros" });
   });

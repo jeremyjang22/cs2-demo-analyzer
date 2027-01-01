@@ -1,6 +1,7 @@
 // Command demo-export turns a demo into what the web app serves: the replay
-// payload (movement.json), its analytics page (analytics.json) and, when told
-// who it belongs to, the info.json that decides who may see it.
+// payload (movement.json), its analytics page (analytics.json), every
+// player's rounds (rounds.json) and, when told who it belongs to, the
+// info.json that decides who may see it.
 //
 //	demo-export ../data/foo.dem                      # parse, write web/public/data/foo/
 //	demo-export -visibility private -owner 7656119... ../data/foo.dem

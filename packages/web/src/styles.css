@@ -804,6 +804,120 @@ button.an-bar-row:focus-visible { outline: 2px solid var(--ct); outline-offset: 
 
 .pro-filters { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin-bottom: 18px; }
 .pro-map { margin-bottom: 26px; }
+/* A pro page's tabs: their games, and their rounds (ProRounds). */
+.pro-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin: -8px 0 18px; }
+.pro-tabs button {
+  background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px;
+  color: var(--muted); font: inherit; font-weight: 600; padding: 6px 14px; cursor: pointer;
+}
+.pro-tabs button:hover { color: var(--ink); }
+.pro-tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ct); }
+.pro-tabs button:focus-visible { outline: 2px solid var(--ct); outline-offset: -2px; }
+/* The rounds tab wants the width: the map beside its tables. */
+.home.pro-page.wide { max-width: 1500px; }
+
+/* ---- a pro's rounds: components/ProRounds.tsx, RoundsMap.tsx ---- */
+.rounds-maps { display: flex; gap: 6px; margin-bottom: 10px; }
+.rounds-maps button {
+  background: var(--surface); border: 1px solid var(--line); color: var(--muted);
+  font: inherit; font-size: 13px; font-weight: 600; padding: 4px 12px; border-radius: 999px; cursor: pointer;
+}
+.rounds-maps button:hover { color: var(--ink); }
+.rounds-maps button[aria-pressed="true"] { color: var(--ink); border-color: var(--ct); }
+.rounds-maps button .n { font-weight: 400; color: var(--muted); margin-left: 6px; font-variant-numeric: tabular-nums; }
+.rounds-maps button:focus-visible { outline: 2px solid var(--ct); outline-offset: 1px; }
+.rounds-count { font-size: 12px; margin-left: auto; font-variant-numeric: tabular-nums; }
+
+.dd { position: relative; }
+.dd-btn {
+  background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 6px;
+  padding: 4px 8px; font: inherit; font-size: 12px; cursor: pointer;
+  max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.dd-btn:hover { border-color: var(--muted); }
+.dd-btn.on { border-color: var(--ct); background: #1d2a3a; }
+.dd-btn:focus-visible { outline: 2px solid var(--ct); outline-offset: 2px; }
+.dd-panel {
+  position: absolute; top: calc(100% + 4px); left: 0; z-index: 10; min-width: 190px; max-height: 340px; overflow: auto;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 6px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+}
+.dd-panel label { display: flex; gap: 8px; align-items: center; padding: 4px 6px; border-radius: 4px; cursor: pointer; font-size: 13px; }
+.dd-panel label:hover { background: #242422; }
+.dd-panel input { accent-color: var(--ct); margin: 0; }
+.dd-panel em { margin-left: auto; padding-left: 12px; color: var(--muted); font-style: normal; font-size: 12px; font-variant-numeric: tabular-nums; }
+.dd-panel label.none span, .dd-panel label.none em { opacity: 0.45; }
+.dd-note { font-size: 11px; padding: 2px 6px 4px; }
+
+.rounds-layout { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 18px; align-items: start; }
+@media (max-width: 980px) { .rounds-layout { grid-template-columns: 1fr; } }
+.rounds-card, .rounds-panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+.rounds-side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.rounds-panel h3 { font-size: 13px; margin: 0 0 8px; }
+.rounds-panel h3 .muted { font-weight: 400; margin-left: 4px; }
+.rounds-ctl { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 10px; }
+.heat-key { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font-size: 12px; }
+.heat-key i {
+  display: inline-block; width: 90px; height: 8px; border-radius: 4px;
+  background: linear-gradient(90deg, rgba(255, 140, 20, 0.12), rgba(255, 160, 40, 0.6), rgba(255, 236, 190, 0.95));
+}
+.rounds-note { font-size: 12px; min-height: 18px; margin: 8px 0 0; }
+
+.rounds-map {
+  display: block; margin: 0 auto;
+  background: #111; border-radius: 4px; cursor: zoom-in; touch-action: none; user-select: none;
+}
+.rounds-map.zoomed { cursor: grab; }
+.rounds-map.panning { cursor: grabbing; }
+.rounds-map .floor-label { fill: #ddd; stroke: #111; paint-order: stroke; pointer-events: none; }
+.rounds-map .spawn { cursor: pointer; }
+.rounds-map .spawn circle { stroke: #111; }
+.rounds-map .spawn.on circle { stroke: #fff; }
+.rounds-map .spawn.dim { opacity: 0.35; }
+.rounds-map .spawn text { fill: var(--ink); font-weight: 600; text-anchor: middle; paint-order: stroke; stroke: #111; pointer-events: none; }
+.rounds-map .route .line { fill: none; stroke-linejoin: round; stroke-linecap: round; pointer-events: none; }
+.rounds-map .route .hit { fill: none; stroke: transparent; }
+.rounds-map .route.dim { opacity: 0.18; }
+.rounds-map .route.hi .line { opacity: 1; }
+.rounds-map .replay polyline { fill: none; stroke-linejoin: round; stroke-linecap: round; }
+
+.rounds-table { font-variant-numeric: tabular-nums; }
+.rounds-table th, .rounds-table td { text-align: right; padding: 4px 6px; }
+.rounds-table th:first-child, .rounds-table td:first-child { text-align: left; }
+.rounds-table th { color: var(--muted); font-weight: 500; }
+.rounds-table tr.click { cursor: pointer; }
+.rounds-table tr.click:hover td, .rounds-table tr.on td { background: #242422; }
+.rounds-table .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+
+.rounds-list { list-style: none; margin: 0 -12px -12px; padding: 0; max-height: 52vh; overflow: auto; border-top: 1px solid var(--line); }
+.rounds-list button {
+  display: block; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line);
+  color: var(--ink); font: inherit; font-size: 13px; padding: 7px 12px; cursor: pointer;
+}
+.rounds-list button:hover, .rounds-list button.hi { background: #242422; }
+.rounds-list button.pinned { background: #1d2a3a; }
+.rounds-list button:focus-visible { outline: 2px solid var(--ct); outline-offset: -2px; }
+.rounds-list .l1 { display: flex; gap: 4px; white-space: nowrap; overflow: hidden; }
+.rounds-list .l1 .end { margin-left: auto; font-size: 12px; }
+.rounds-list .l2 { display: block; margin-top: 3px; line-height: 1.7; }
+.rounds-list .tag { display: inline-block; background: #242422; border-radius: 10px; padding: 0 7px; margin-right: 3px; font-size: 11px; color: var(--muted); }
+.rounds-list .tag.hi { color: var(--ink); border: 1px solid #555; }
+
+.replay-ctl .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+.replay-ctl .lbl { font-size: 12px; min-width: 42px; }
+.replay-ctl .play {
+  min-width: 80px; padding: 5px 10px; background: #2c2c2a; color: var(--ink); border: 1px solid var(--muted);
+  border-radius: 6px; font: inherit; font-size: 12px; cursor: pointer;
+}
+.replay-ctl .time { font-variant-numeric: tabular-nums; font-size: 13px; }
+.replay-ctl .small, .legend.small { font-size: 12px; }
+.replay-ctl kbd {
+  display: inline-block; min-width: 16px; padding: 0 4px; margin: 0 1px; border: 1px solid var(--line);
+  border-bottom-width: 2px; border-radius: 4px; background: #242422; color: var(--ink); font: inherit; text-align: center;
+}
+.replay-ctl .legend { list-style: none; padding: 0; margin: 10px 0 0; }
+.replay-ctl .legend li { display: flex; align-items: center; gap: 8px; margin: 5px 0; }
+.replay-ctl .legend svg { width: 18px; height: 18px; flex: none; }
 .pro-map-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin-bottom: 8px; }
 .pro-map-head .home-h2 { margin: 0; }
 .pro-map-head .muted { font-size: 12px; }
