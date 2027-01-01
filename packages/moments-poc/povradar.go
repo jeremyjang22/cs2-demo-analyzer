@@ -74,8 +74,12 @@ type povPath struct {
 	Low []int32 `json:"low,omitempty"`
 	// Kills is, for each enemy he killed, where he stood and where they fell:
 	// x, y, victim x, victim y in tenths of a radar pixel, then 1 if he and
-	// 1 if they were on the lower floor.
-	Kills [][6]int32 `json:"kills,omitempty"`
+	// 1 if they were on the lower floor, then when, in tenths of a second
+	// after freeze end (the large map plays them at the moment they happen).
+	Kills [][7]int32 `json:"kills,omitempty"`
+	// Hz is how many points a second: pathStep ticks apart at the demo's own
+	// tick rate, so point i is i/Hz seconds after freeze end.
+	Hz float64 `json:"hz"`
 }
 
 // radarSink keeps, for the rounds that have a clip, the samples the radar
@@ -109,7 +113,7 @@ func (s *radarSink) path(r *collector.Round, byPlayer map[uint64][]collector.Pla
 	if len(mine) == 0 {
 		return nil
 	}
-	p := &povPath{}
+	p := &povPath{Hz: s.rate / pathStep}
 	for tick := r.Meta.FreezeEndTick; tick <= r.Meta.EndTick; tick += pathStep {
 		row, ok := at(mine, tick)
 		if !ok {
@@ -135,7 +139,8 @@ func (s *radarSink) path(r *collector.Round, byPlayer map[uint64][]collector.Pla
 		}
 		x, y := s.tenths(me)
 		vx, vy := s.tenths(them)
-		p.Kills = append(p.Kills, [6]int32{x, y, vx, vy, b01(s.rd.low(me.Z)), b01(s.rd.low(them.Z))})
+		when := int32(math.Round(float64(k.Tick-r.Meta.FreezeEndTick) / s.rate * 10))
+		p.Kills = append(p.Kills, [7]int32{x, y, vx, vy, b01(s.rd.low(me.Z)), b01(s.rd.low(them.Z)), when})
 	}
 	if len(p.Pts) == 0 {
 		return nil

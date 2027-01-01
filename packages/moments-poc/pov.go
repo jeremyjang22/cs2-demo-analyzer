@@ -253,7 +253,7 @@ var povTmpl = template.Must(template.New("pov").Parse(`<!DOCTYPE html>
 :root { --surface:#191919; --panel:#222; --text:#efefef; --muted:#9c9c9c; --a:#338ced; --line:#383838; --chip:#2c2c2c; }
 * { box-sizing:border-box; }
 body { margin:0; background:var(--surface); color:var(--text); font:14px/1.45 system-ui, sans-serif; }
-main { max-width:1500px; margin:0 auto; padding:20px 24px; }
+main { max-width:1640px; margin:0 auto; padding:20px 24px; }
 h1 { font-size:20px; margin:0 0 4px; } h2 { font-size:15px; margin:0 0 8px; }
 p.sub { color:var(--muted); margin:0 0 14px; }
 .filters { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px; align-items:center; }
@@ -273,7 +273,7 @@ button.chip { background:var(--chip); color:var(--text); border:1px solid var(--
 button.chip:hover { border-color:#666; }
 button.chip.on { background:var(--a); border-color:var(--a); color:#fff; }
 button.chip:focus-visible { outline:2px solid var(--a); outline-offset:2px; }
-.layout { display:grid; grid-template-columns:minmax(440px,5fr) 7fr; gap:20px; align-items:start; }
+.layout { display:grid; grid-template-columns:minmax(0,1fr) 440px; gap:20px; align-items:start; }
 .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:14px; }
 svg { width:100%; height:auto; display:block; border-radius:4px; }
 .spawn { cursor:pointer; }
@@ -332,34 +332,46 @@ video { width:100%; background:#000; border-radius:6px; display:block; aspect-ra
 .now { margin:8px 0 0; min-height:40px; }
 .now b { font-weight:600; }
 .controls { display:flex; gap:8px; margin-top:8px; align-items:center; }
-.list { margin-top:14px; max-height:620px; overflow:auto; }
-.inst { display:grid; grid-template-columns:28px 120px 46px 1fr auto; gap:8px; align-items:center; padding:6px 8px; border-bottom:1px solid var(--line); cursor:pointer; }
+.list { margin:10px -14px -14px; max-height:44vh; overflow:auto; border-top:1px solid var(--line); }
+.inst { display:grid; grid-template-columns:24px minmax(0,1fr) auto; gap:4px 10px; align-items:center; padding:7px 14px; border-bottom:1px solid var(--line); cursor:pointer; }
+.inst .l1 { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .inst .l2 { margin-top:2px; line-height:1.6; }
+.inst .end { text-align:right; white-space:nowrap; }
 .inst:hover { background:#2a2a2a; } .inst.playing { background:#1d2a38; }
 .inst .play { width:24px; height:24px; border-radius:50%; border:1px solid var(--line); display:grid; place-items:center; font-size:10px; }
 .inst.novid { cursor:default; } .inst.novid .play { opacity:.3; }
 .tag { display:inline-block; background:var(--chip); border-radius:10px; padding:0 7px; margin:1px 2px 1px 0; font-size:12px; color:var(--muted); }
 .tag.hi { color:var(--text); border:1px solid #555; }
 .muted { color:var(--muted); } .small { font-size:12px; }
+a { color:var(--a); }
+/* one file, two pages: ?view=map is the large replay map, anything else the clips */
+body:not(.map) .map-only, body.map .pov-only { display:none !important; }
+.tabs { display:flex; gap:2px; border-bottom:1px solid var(--line); margin:8px 0 12px; }
+.tabs button { background:none; border:0; border-bottom:2px solid transparent; margin-bottom:-1px; color:var(--muted); font:inherit; font-weight:600; padding:6px 14px; cursor:pointer; }
+.tabs button:hover { color:var(--text); }
+.tabs button[aria-selected="true"] { color:var(--text); border-bottom-color:var(--a); }
+.tabs button:focus-visible { outline:2px solid var(--a); outline-offset:-2px; }
+.plhead { display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; }
+.plhead h2 { margin:0; } .plhead .controls { width:100%; margin-top:6px; }
+.maplayout { display:grid; grid-template-columns:minmax(0,1fr) 300px; gap:20px; align-items:start; }
+body.map #map { width:auto; height:calc(100vh - 250px); min-height:440px; max-width:100%; margin:0 auto; }
+#anim { pointer-events:none; } #anim polyline, #anim line { fill:none; stroke-linejoin:round; stroke-linecap:round; }
+.animctl .row { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin:8px 0; }
+.animctl .row > span:first-child { color:var(--muted); font-size:12px; min-width:42px; }
+#aSlider { width:100%; accent-color:var(--a); margin:4px 0; }
+#aTime { font-variant-numeric:tabular-nums; font-size:13px; }
+.legend { list-style:none; padding:0; margin:12px 0 0; font-size:12px; color:var(--muted); }
+.legend li { display:flex; align-items:center; gap:8px; margin:5px 0; }
+.legend svg { width:18px; height:18px; flex:none; }
+.animctl .hint { white-space:normal; }
 </style></head><body><main>
-<h1>{{.Player}} · round instances · {{.Map}}</h1>
-<p class="sub">Every round {{.Player}} played in {{.Demos}} demo(s): spawn, round type, what happened. {{.Recorded}} recorded as POV clips (freeze end to death, or to round end if alive) - <b>Play filtered</b> watches the rounds the filters leave, one after another.</p>
+<h1>{{.Player}} · {{.Map}}</h1>
+<div class="tabs" role="tablist"><button type="button" role="tab" data-mode="pov">POV</button><button type="button" role="tab" data-mode="map">2D replay</button></div>
+<p class="sub pov-only">Every round {{.Player}} played in {{.Demos}} demo(s): spawn, round type, what happened. {{.Recorded}} recorded as POV clips (freeze end to death, or to round end if alive) - <b>Play filtered</b> watches the rounds the filters leave, one after another.</p>
+<p class="sub map-only">Every round the filters leave, replayed together from freeze end: where he went from each spawn, and when. Click a spawn to follow its rounds; click a route to watch that round from his view, from that moment.</p>
 
 <div class="filters" id="filters"></div>
 
-<div class="layout">
-<div>
- <section class="card">
-  <h2>Paths <span class="muted small">- click a spawn · scroll to zoom · drag to pan · double-click resets</span></h2>
-  <div class="mapctl" id="mapCtl"></div>
-  <svg id="map" viewBox="0 0 {{.Radar.W}} {{.Radar.H}}"><defs><clipPath id="clipU"><rect id="clipURect"/></clipPath><clipPath id="clipL"><rect id="clipLRect"/></clipPath></defs><image id="upperImg" href="{{.Radar.DataURI}}" width="{{.Radar.W}}" height="{{.Radar.H}}" opacity=".6"/>{{if .Radar.HasLower}}<image id="lowerImg" href="{{.Radar.Lower}}" width="{{.Radar.W}}" height="{{.Radar.H}}" opacity=".6"/>{{end}}<g id="heat"></g><g id="paths"></g><g id="spawnDots"></g><g id="playhead"></g><g id="floorLabels"></g></svg>
-  <div class="small muted" id="mapNote"></div>
- </section>
- <section class="card" style="margin-top:16px">
-  <h2>By spawn <span class="muted small">- the rounds the other filters leave</span></h2>
-  <table id="bySpawn"></table>
-  <p class="muted small">Opening kill: he made the round's first kill. Opening death: he was it. Spawns are numbered north to south on the radar, then west to east.</p>
- </section>
-</div>
+<div class="layout pov-only">
 <div>
  <section class="card">
   <div class="stage"><video id="vid" controls preload="metadata"></video><canvas id="radar"></canvas>
@@ -373,20 +385,68 @@ video { width:100%; background:#000; border-radius:6px; display:block; aspect-ra
    <button class="chip" id="frameFwd" title="pause and step forward one frame (.)">Frame ▶</button>
    <span id="pos"></span>
    <span class="hint"><kbd>,</kbd><kbd>.</kbd> frame <kbd>[</kbd><kbd>]</kbd> speed <kbd>space</kbd> play</span></div>
-  <div class="now" id="now"><span class="muted">Pick a round below, or Play filtered.</span></div>
-  <div class="controls">
-   <button class="chip" id="playAll">▶ Play filtered</button>
-   <button class="chip" id="prev">◀ Prev</button>
-   <button class="chip" id="next">Next ▶</button>
-   <span class="muted small" id="count"></span>
-  </div>
-  <div class="list" id="list"></div>
+  <div class="now" id="now"><span class="muted">Pick a round from the playlist, or Play filtered.</span></div>
+ </section>
+ <section class="card" style="margin-top:16px">
+  <h2>By spawn <span class="muted small">- the rounds the other filters leave</span></h2>
+  <table id="bySpawn"></table>
+  <p class="muted small">Opening kill: he made the round's first kill. Opening death: he was it. Spawns are numbered north to south on the radar, then west to east.</p>
  </section>
 </div>
+<div>
+ <!-- the playlist sits beside the video, as on a video site: the rounds the
+      filters leave, the one playing marked, Next and Play filtered above -->
+ <section class="card playlist">
+  <div class="plhead"><h2>Playlist</h2><span class="muted small" id="count"></span>
+   <div class="controls">
+    <button class="chip" id="playAll">▶ Play filtered</button>
+    <button class="chip" id="prev">◀ Prev</button>
+    <button class="chip" id="next">Next ▶</button>
+   </div></div>
+  <div class="list" id="list"></div>
+ </section>
+ <div id="smallMap" style="margin-top:16px"></div>
 </div>
+</div>
+
+<div class="maplayout map-only">
+ <div id="bigMap"></div>
+ <section class="card animctl">
+  <h2>Replay</h2>
+  <div class="row"><button class="chip" id="aPlay" style="min-width:74px">▶ Play</button><span id="aTime"></span></div>
+  <input type="range" id="aSlider" min="0" max="1" step="0.05" value="0" aria-label="time after freeze end">
+  <div class="row"><span>Speed</span><span id="aSpeeds"></span></div>
+  <div class="row"><span>Trail</span><span id="aTrails"></span></div>
+  <p class="small muted" id="aNote"></p>
+  <ul class="legend">
+   <li><svg viewBox="-9 -9 18 18"><circle r="5" fill="#e8a93a" stroke="#fff" stroke-width="1.5"/></svg>him in one round, T (CT is blue)</li>
+   <li><svg viewBox="-9 -9 18 18"><path d="M-5 -5L5 5M5 -5L-5 5" stroke="#ff5a52" stroke-width="2"/></svg>where he died</li>
+   <li><svg viewBox="-9 -9 18 18"><circle r="5" fill="none" stroke="#e8a93a" stroke-width="1.5"/></svg>alive when the round ended</li>
+   <li><svg viewBox="-9 -9 18 18"><circle r="4" fill="#fff" stroke="#111"/></svg>an enemy he killed, from the moment he did</li>
+  </ul>
+  <p class="hint" style="margin:12px 0 0"><kbd>space</kbd> play <kbd>←</kbd><kbd>→</kbd> 1 s <kbd>[</kbd><kbd>]</kbd> speed</p>
+ </section>
+</div>
+<section class="card" id="mapCard">
+  <h2>Paths <span class="muted small">- click a spawn · scroll to zoom · drag to pan · double-click resets</span></h2>
+  <div class="mapctl" id="mapCtl"></div>
+  <svg id="map" viewBox="0 0 {{.Radar.W}} {{.Radar.H}}"><defs><clipPath id="clipU"><rect id="clipURect"/></clipPath><clipPath id="clipL"><rect id="clipLRect"/></clipPath></defs><image id="upperImg" href="{{.Radar.DataURI}}" width="{{.Radar.W}}" height="{{.Radar.H}}" opacity=".6"/>{{if .Radar.HasLower}}<image id="lowerImg" href="{{.Radar.Lower}}" width="{{.Radar.W}}" height="{{.Radar.H}}" opacity=".6"/>{{end}}<g id="heat"></g><g id="paths"></g><g id="spawnDots"></g><g id="anim"></g><g id="playhead"></g><g id="floorLabels"></g></svg>
+  <div class="small muted" id="mapNote"></div>
+ </section>
 </main>
 <script>
 const D = {{.JSON}};
+// One file, two tabs: POV (the clips) and 2D replay (the large map that
+// replays every round at once), switched in place so the filters, the zoom
+// and the spawn picked carry over; ?view=map opens on the replay. The map
+// card is written once and moved to whichever tab is showing.
+let MODE = new URLSearchParams(location.search).get("view")==="map" ? "map" : "pov";
+function placeMode() {
+ document.body.classList.toggle("map", MODE==="map");
+ document.getElementById(MODE==="map" ? "bigMap" : "smallMap").appendChild(document.getElementById("mapCard"));
+ for (const b of document.querySelectorAll(".tabs button")) b.setAttribute("aria-selected", String(b.dataset.mode===MODE));
+}
+placeMode();
 D.scale = {{.Radar.Scale}};
 D.lower = {{.Radar.HasLower}};
 const rows = D.rows;
@@ -496,8 +556,9 @@ function render() {
   const d = document.createElement("div"); d.className="inst"+(r.video?"":" novid");
   const hi = new Set(["opening kill","opening death","2k","3k","4k","ace"]);
   const tags = r.tags.slice(1).map(x=>'<span class="tag'+(hi.has(x)?" hi":"")+'">'+x+'</span>').join("");
-  const end = r.died ? "died "+fmt(r.deathSec)+(r.killedBy?" to "+r.killedBy+" ("+r.deathWeapon+")":"") : "alive at round end";
-  d.innerHTML = '<div class="play">▶</div><div class="small">'+r.short.slice(0,10)+' · <b>R'+r.round+'</b></div><div>'+r.side+' '+(r.spawn||"")+'</div><div>'+tags+'</div><div class="small muted">'+end+'</div>';
+  d.title = r.died ? "died "+fmt(r.deathSec)+(r.killedBy?" to "+r.killedBy+" ("+r.deathWeapon+")":"") : "alive at round end";
+  d.innerHTML = '<div class="play">▶</div><div><div class="l1"><b>R'+r.round+'</b> · '+r.side+' '+(r.spawn||"")+' <span class="muted small">'+r.short.slice(0,8)+'</span></div><div class="l2">'+tags+'</div></div>'+
+   '<div class="end small muted">'+(r.died ? "died "+fmt(r.deathSec) : "alive")+'</div>';
   if (r.video) d.onclick = ()=>{ auto=false; play(i); };
   d.dataset.i = i; list.appendChild(d);
  });
@@ -518,7 +579,7 @@ function el(tag, attrs) { const e = document.createElementNS(SVGNS, tag); for (c
 function roundLine(r) {
  return r.short.slice(0,8)+" · R"+r.round+" · "+r.teamBuy+" vs "+r.enemyBuy+" · "+(r.kills?r.kills+" kill(s)":"no kill")+
   (r.openingKill?" (opening)":"")+" · "+(r.died?"died "+fmt(r.deathSec)+(r.killedBy?" to "+r.killedBy:""):"alive at round end")+
-  (r.video?" - click to play":"");
+  (r.video?(MODE==="map"?" - click to watch it from here":" - click to play"):"");
 }
 let hoverKey = null;
 // The radar image has wide empty margins, so the view is cropped around
@@ -711,18 +772,20 @@ function drawMap(per) {
   const g = el("g", {class:"r"+(focus ? (r.key===focus?" hi":" dim") : "")+(r.key===playingKey && track ? " ph" : "")});
   // solid when the round was recorded and plays on click, dashed when not
   for (const pts of runs) {
-   const line = {class:"route", points:pts.join(" "), stroke:c, "stroke-width":u*0.7, opacity:.75};
+   // faint on the large map: there the moving trails are the subject
+   const line = {class:"route", points:pts.join(" "), stroke:c, "stroke-width":u*0.7, opacity:MODE==="map" ? .3 : .75};
    if (!r.video) line["stroke-dasharray"] = (u*1.6)+" "+(u*1.1);
    g.appendChild(el("polyline", line));
   }
   const n = P.length, endLow = low.has(n/2-1);
-  if (r.died) {   // where he fell
+  if (MODE==="map") {}   // the replay marks deaths and kills as they happen
+  else if (r.died) {   // where he fell
    const x=P[n-2]/10, y=floorY(P[n-1]/10, endLow), d=u*1.6;
    g.appendChild(el("path", {d:"M"+(x-d)+" "+(y-d)+"L"+(x+d)+" "+(y+d)+"M"+(x+d)+" "+(y-d)+"L"+(x-d)+" "+(y+d), stroke:"#ff5a52", "stroke-width":u*0.7, "pointer-events":"none"}));
   } else {
    g.appendChild(el("circle", {cx:P[n-2]/10, cy:floorY(P[n-1]/10, endLow), r:u*1.3, fill:"none", stroke:c, "stroke-width":u*0.6, "pointer-events":"none"}));
   }
-  for (const k of r.path.kills||[]) {   // from where he stood to where they fell
+  if (MODE!=="map") for (const k of r.path.kills||[]) {   // from where he stood to where they fell
    const y1 = floorY(k[1]/10, k[4]===1), y2 = floorY(k[3]/10, k[5]===1);
    if (k[4]===k[5])   // across floors a line would cross the gap between the panels
     g.appendChild(el("line", {x1:k[0]/10, y1, x2:k[2]/10, y2, stroke:"#fff", "stroke-width":u*0.35, "stroke-dasharray":u+" "+u*0.8, opacity:.8, "pointer-events":"none"}));
@@ -733,7 +796,12 @@ function drawMap(per) {
    const hit = el("polyline", {class:"hit"+(r.video?" play":""), points:pts.join(" "), "stroke-width":u*3});
    hit.onmouseenter = ()=>{ hoverKey=r.key; note.textContent=roundLine(r); drawMap(per); };
    hit.onmouseleave = ()=>{ hoverKey=null; drawMap(per); };
-   if (r.video) hit.onclick = ()=>{ auto=false; play(shown.indexOf(r)); };
+   if (r.video) hit.onclick = MODE==="map"
+    ? ()=>{   // to the POV tab, his view of that round from the replay's moment
+       const t = aT; setMode("pov", true); auto = false; play(shown.indexOf(r));
+       vid.addEventListener("loadedmetadata", ()=>{ vid.currentTime = t; }, {once:true});
+      }
+    : ()=>{ auto=false; play(shown.indexOf(r)); };
    g.appendChild(hit);
   }
   pg.appendChild(g);
@@ -753,9 +821,11 @@ function drawMap(per) {
   sg.appendChild(g);
  }
  if (heatOn) note.textContent = heatNote;
- else if (!hoverKey) note.textContent = !F.spawn.size ? "Click a spawn to see the routes he took from it." :
+ else if (!hoverKey) note.textContent = !F.spawn.size ? (MODE==="map" ? shown.length+" round(s), every spawn at once. Click a spawn to follow its rounds and see their routes." : "Click a spawn to see the routes he took from it.") :
+  MODE==="map" ? routes.length+" route(s) from "+[...F.spawn].join(", ")+" - faint: each whole round. Point at a route for the round; click a solid one to watch it from the replay's moment." :
   routes.length+" route(s) from "+[...F.spawn].join(", ")+" - solid: recorded, click to play; dashed: no clip. Red X: where he died, ring: alive at round end, white dot: an enemy he killed. Point at a route for the round.";
  drawPlayhead();   // its sizes follow the zoom too
+ drawAnim();
 }
 function fmt(s){ s=Math.round(s); return Math.floor(s/60)+":"+String(s%60).padStart(2,"0"); }
 const vid = document.getElementById("vid");
@@ -896,6 +966,92 @@ function drawPlayhead() {
  g.appendChild(el("line", {x1:x, y1:y, x2:x+Math.cos(a)*u*5.5, y2:y+Math.sin(a)*u*5.5, stroke:"#fff", "stroke-width":u*0.7}));
  g.appendChild(el("circle", {cx:x, cy:y, r:u*2.3, fill:c, stroke:"#fff", "stroke-width":u*0.7}));
 }
+// ---- the large map: every round the filters leave, played together ----
+// Time is seconds after freeze end, the same moment in every round, so the
+// dots leave their spawns together and the map shows what he does from each
+// spawn, and when. Each route is 4 Hz (path.hz), eased between points.
+// var, not let: drawMap draws this from the first render, above these lines.
+var aT = 0, aMax = 0, aPlaying = false, aLast = 0;
+var A = Object.assign({speed:2, trail:"3"}, JSON.parse(localStorage.getItem("povAnim")||"{}"));
+function drawAnim() {
+ const g = document.getElementById("anim"); g.innerHTML = "";
+ if (MODE!=="map" || !A) return;   // !A: the first render, before the settings below are read
+ const rs = shown.filter(r=>r.path);
+ aMax = 0;
+ for (const r of rs) aMax = Math.max(aMax, (r.path.pts.length/2-1)/(r.path.hz||4));
+ const sl = document.getElementById("aSlider"); sl.max = aMax.toFixed(2); sl.value = aT;
+ const tm = document.getElementById("aTime");
+ tm.textContent = Math.floor(aT/60)+":"+(aT%60).toFixed(1).padStart(4,"0")+" after freeze end";
+ document.getElementById("aNote").textContent = rs.length+" round(s)"+(F.spawn.size ? " from "+[...F.spawn].join(", ") : ", every spawn")+" · longest "+fmt(aMax);
+ if (mapMode.view==="heat") return;
+ // by the longer side: a tall two-floor map would otherwise get small dots
+ const u = cur[2]*Math.max(ASP,1)/300;
+ for (const r of rs) {
+  const P = r.path.pts, n = P.length/2, hz = r.path.hz||4, low = lowSet(r.path), c = SIDE[r.side]||"#aaa";
+  const fi = aT*hz, i0 = Math.min(Math.floor(fi), n-1), i1 = Math.min(i0+1, n-1);
+  const f = low.has(i0)===low.has(i1) ? Math.min(1, fi-i0) : 0;   // never slide between floors
+  const pt = (i,j=i,t=0)=>[(P[2*i]+(P[2*j]-P[2*i])*t)/10, floorY((P[2*i+1]+(P[2*j+1]-P[2*i+1])*t)/10, low.has(i))];
+  const grp = el("g", {opacity: hoverKey && hoverKey!==r.key ? .25 : 1});
+  // the trail: the last three seconds, or all of it; split where he changes floor
+  const from = A.trail==="full" ? 0 : Math.max(0, Math.floor(fi-3*hz));
+  const runs = []; let run = null;
+  for (let i=from;i<=i0;i++) {
+   if (!run || low.has(i)!==low.has(i-1)) { run = []; runs.push(run); }
+   run.push(pt(i));
+  }
+  if (f && run) run.push(pt(i0,i1,f));
+  for (const ps of runs) if (ps.length>1)
+   grp.appendChild(el("polyline", {points:ps.map(q=>q[0].toFixed(1)+","+q[1].toFixed(1)).join(" "), stroke:c, "stroke-width":u*(A.trail==="full"?0.45:0.7), opacity:A.trail==="full"?.55:.9}));
+  for (const k of r.path.kills||[]) {   // each kill from the moment he made it
+   const at = k[6]/10; if (at>aT) continue;
+   const y1 = floorY(k[1]/10, k[4]===1), y2 = floorY(k[3]/10, k[5]===1);
+   if (aT-at < 1.5 && k[4]===k[5])   // the shot, briefly
+    grp.appendChild(el("line", {x1:k[0]/10, y1, x2:k[2]/10, y2, stroke:"#fff", "stroke-width":u*0.4, opacity:1-(aT-at)/1.5}));
+   grp.appendChild(el("circle", {cx:k[2]/10, cy:y2, r:u*0.9, fill:"#fff", stroke:"#111", "stroke-width":u*0.25}));
+  }
+  const [x,y] = pt(i0,i1,f);
+  if (fi >= n-1 && r.died) {   // the round is over for him
+   const d = u*1.3;
+   grp.appendChild(el("path", {d:"M"+(x-d)+" "+(y-d)+"L"+(x+d)+" "+(y+d)+"M"+(x+d)+" "+(y-d)+"L"+(x-d)+" "+(y+d), stroke:"#ff5a52", "stroke-width":u*0.6}));
+  } else if (fi >= n-1) {
+   grp.appendChild(el("circle", {cx:x, cy:y, r:u*1.2, fill:"none", stroke:c, "stroke-width":u*0.5}));
+  } else {
+   grp.appendChild(el("circle", {cx:x, cy:y, r:u*1.5, fill:c, stroke:"#fff", "stroke-width":u*0.45}));
+  }
+  g.appendChild(grp);
+ }
+}
+function aSet(t) { aT = Math.max(0, Math.min(aMax, t)); drawAnim(); }
+function aToggle(on) {
+ aPlaying = on===undefined ? !aPlaying : on;
+ if (aPlaying && aT>=aMax) aT = 0;   // from the start again, once it has ended
+ document.getElementById("aPlay").textContent = aPlaying ? "❚❚ Pause" : "▶ Play";
+}
+function aSpeed(v) { A.speed = v; localStorage.setItem("povAnim", JSON.stringify(A)); aChips(); }
+const A_SPEEDS = [0.5,1,2,4,8];
+function aChips() {
+ const sp = document.getElementById("aSpeeds"), tr = document.getElementById("aTrails");
+ sp.innerHTML = ""; tr.innerHTML = "";
+ for (const v of A_SPEEDS) {
+  const b = document.createElement("button"); b.className = "chip"+(A.speed===v?" on":""); b.textContent = v+"×";
+  b.onclick = ()=>aSpeed(v); sp.appendChild(b);
+ }
+ for (const [v,label,title] of [["3","3 s","the last three seconds behind each dot"],["full","Full","everywhere he has been so far"]]) {
+  const b = document.createElement("button"); b.className = "chip"+(A.trail===v?" on":""); b.textContent = label; b.title = title;
+  b.onclick = ()=>{ A.trail = v; localStorage.setItem("povAnim", JSON.stringify(A)); aChips(); drawAnim(); }; tr.appendChild(b);
+ }
+}
+aChips();
+document.getElementById("aPlay").onclick = ()=>aToggle();
+document.getElementById("aSlider").oninput = e=>{ aToggle(false); aSet(+e.target.value); };
+(function loop(ts) {
+ if (aPlaying && MODE==="map") {
+  aSet(aT + (aLast ? (ts-aLast)/1000 : 0)*A.speed);
+  if (aT>=aMax) aToggle(false);
+ }
+ aLast = ts; requestAnimationFrame(loop);
+})(0);
+drawAnim();
 // ---- keys: spans of video seconds per key, lit while the video is inside one ----
 const keysEl = document.getElementById("keys"), keyEls = [...keysEl.querySelectorAll(".k")], wasd = document.getElementById("kWASD");
 const down = (k,t)=>(track.keys[k]||[]).some(([a,b])=>t>=a && t<b);
@@ -957,6 +1113,18 @@ function showPos() {
 }
 document.addEventListener("keydown", e=>{
  if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+ if (MODE==="map") {   // the large map has no video: the keys drive the replay
+  const j = A_SPEEDS.indexOf(A.speed);
+  switch (e.key) {
+   case " ": aToggle(); break;
+   case "ArrowLeft": aToggle(false); aSet(aT-1); break;
+   case "ArrowRight": aToggle(false); aSet(aT+1); break;
+   case "[": aSpeed(A_SPEEDS[Math.max(0,j-1)]); break;
+   case "]": aSpeed(A_SPEEDS[Math.min(A_SPEEDS.length-1,j+1)]); break;
+   default: return;
+  }
+  e.preventDefault(); return;
+ }
  const i = SPEEDS.indexOf(speed);
  switch (e.key) {
   case ",": stepFrame(-1); break;
@@ -974,6 +1142,18 @@ document.addEventListener("keydown", e=>{
  e.preventDefault();
 });
 window.addEventListener("resize", draw);
+// setMode switches tabs. Leaving one stops what it was playing: the video
+// on the way to the replay, the replay on the way back.
+function setMode(m, push) {
+ if (m===MODE) return;
+ MODE = m;
+ // pushState so Back returns to the other tab; refused on some file pages
+ if (push) try { history.pushState(null, "", m==="map" ? "?view=map" : "?"); } catch (e) {}
+ if (m==="map") vid.pause(); else aToggle(false);
+ placeMode(); drawMap(lastPer); draw();
+}
+for (const b of document.querySelectorAll(".tabs button")) b.onclick = ()=>setMode(b.dataset.mode, true);
+window.addEventListener("popstate", ()=>setMode(new URLSearchParams(location.search).get("view")==="map" ? "map" : "pov", false));
 // #r=<demo>/<round>&t=<seconds> opens that round paused at that moment: a
 // link to one moment of one clip.
 (function(){
