@@ -31,7 +31,9 @@ describe("PAGE_HEADERS", () => {
   });
 
   it("still runs only its own scripts and cannot be framed", () => {
-    expect(csp["script-src"]).toEqual(["'self'"]);
+    // 'wasm-unsafe-eval' is for the upload's hashing (src/upload.ts); it
+    // compiles WebAssembly and never allows eval of JavaScript.
+    expect(csp["script-src"]).toEqual(["'self'", "'wasm-unsafe-eval'"]);
     expect(csp["frame-ancestors"]).toEqual(["'none'"]);
     expect(PAGE_HEADERS["x-frame-options"]).toBe("DENY");
   });

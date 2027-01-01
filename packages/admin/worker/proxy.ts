@@ -37,7 +37,10 @@ function climbs(segment: string): boolean {
 export const PAGE_HEADERS: Record<string, string> = {
   "content-security-policy": [
     "default-src 'self'",
-    "script-src 'self'",
+    // The upload box hashes the file with WebAssembly (hash-wasm). A browser
+    // will not compile WebAssembly under 'self' alone; 'wasm-unsafe-eval'
+    // allows that and nothing else - JavaScript eval stays refused.
+    "script-src 'self' 'wasm-unsafe-eval'",
     // React sets style attributes (chart bars, meters); no stylesheets
     // come from anywhere else.
     "style-src 'self' 'unsafe-inline'",
