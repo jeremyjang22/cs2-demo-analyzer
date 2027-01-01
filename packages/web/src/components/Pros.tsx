@@ -2,13 +2,14 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import DemoFilters from "./DemoFilters";
 import DemoTable from "./DemoTable";
 import NavBar from "./NavBar";
+import ProRounds from "./ProRounds";
 import {
   applyFilters, NO_FILTERS, proSubject, recordOf, sortDemos, type Filters, type Sort,
 } from "../demoTable";
 import { loadIndex, type DemoSummary } from "../payload";
-import { demoLabel, demosFor, facets, mapLabel, PROS, proBySlug, type KindFilter } from "../pros";
+import { demoLabel, demosFor, facets, mapLabel, PROS, proBySlug, seesAllPros, type KindFilter } from "../pros";
 import { LOGIN_HREF } from "../api";
-import { proHref, PROS_HREF, startersHref } from "../route";
+import { proHref, PROS_HREF, startersHref, type ProTab } from "../route";
 import { useMe } from "../useMe";
 
 function useIndex(): { demos: DemoSummary[] | null; error: string | null } {
@@ -59,6 +60,21 @@ function SignedIn({ children }: { children: ReactNode }) {
   );
 }
 
+/**
+ * Said to a signed-in account without the pro-viewer role. The Worker has
+ * already left the pros' games out of its index; without this the pages would
+ * look as if a pro had played one game.
+ */
+function Invitation() {
+  const auth = useMe();
+  if (auth.status !== "in" || seesAllPros(auth.me)) return null;
+  return (
+    <p className="signin">
+      You are seeing the sample. The rest of the pros' games, and their rounds, are open to invited accounts.
+    </p>
+  );
+}
+
 /** The Pros section: every catalogued pro, and what is published of each. */
 export function ProsIndex() {
   return <SignedIn><ProsList /></SignedIn>;
@@ -74,6 +90,7 @@ function ProsList() {
         <h1 className="home-title">Pros</h1>
         <p className="home-tag">{PROS_TAG}</p>
       </header>
+      <Invitation />
 
       {error && <p className="home-empty">{error}</p>}
       {!error && demos === null && <p className="home-empty muted">Loading…</p>}
@@ -107,6 +124,7 @@ interface ProProps {
   pro: string;
   map?: string;
   kind?: KindFilter;
+  tab?: ProTab;
 }
 
 /**
@@ -121,7 +139,8 @@ export function ProPage(props: ProProps) {
   return <SignedIn><ProGames {...props} /></SignedIn>;
 }
 
-function ProGames({ pro: slug, map: wantMap, kind: wantKind }: ProProps) {
+function ProGames({ pro: slug, map: wantMap, kind: wantKind, tab: wantTab }: ProProps) {
+  const [tab, setTab] = useState<ProTab>(wantTab ?? "games");
   const pro = proBySlug(slug);
   const { demos, error } = useIndex();
   const [filters, setFilters] = useState<Filters>({
@@ -133,8 +152,8 @@ function ProGames({ pro: slug, map: wantMap, kind: wantKind }: ProProps) {
   // Map and kind stay in the URL, as before, so a filtered page can be shared.
   useEffect(() => {
     const kind = filters.kind === "pug" || filters.kind === "match" ? filters.kind : undefined;
-    history.replaceState(null, "", proHref(slug, filters.map || undefined, kind));
-  }, [slug, filters.map, filters.kind]);
+    history.replaceState(null, "", proHref(slug, filters.map || undefined, kind, tab));
+  }, [slug, filters.map, filters.kind, tab]);
 
   const theirs = useMemo(() => (demos ? demosFor(demos, slug) : []), [demos, slug]);
   const byMap = useMemo(() => {
@@ -157,7 +176,7 @@ function ProGames({ pro: slug, map: wantMap, kind: wantKind }: ProProps) {
   }
 
   return (
-    <div className="home pro-page">
+    <div className={`home pro-page${tab === "rounds" ? " wide" : ""}`}>
       <NavBar active="pros" />
       <header className="page-head">
         <a className="back" href={PROS_HREF}>← All pros</a>
@@ -165,10 +184,20 @@ function ProGames({ pro: slug, map: wantMap, kind: wantKind }: ProProps) {
         {pro.team && <p className="home-tag">{pro.team}</p>}
       </header>
 
-      {error && <p className="home-empty">{error}</p>}
-      {!error && demos === null && <p className="home-empty muted">Loading…</p>}
+      <Invitation />
 
-      {demos && (
+      <div className="pro-tabs" role="tablist" aria-label={`${pro.name}'s page`}>
+        {([["games", "Games"], ["rounds", "Rounds"]] as const).map(([t, label]) => (
+          <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>{label}</button>
+        ))}
+      </div>
+
+      {tab === "rounds" && <ProRounds slug={pro.slug} name={pro.name} />}
+
+      {tab === "games" && error && <p className="home-empty">{error}</p>}
+      {tab === "games" && !error && demos === null && <p className="home-empty muted">Loading…</p>}
+
+      {tab === "games" && demos && (
         <>
           <p className="subject">Result, K/D/A and ADR are <b>{pro.name}'s</b>, from their side of each game.</p>
           {theirs.length > 1 && <DemoFilters demos={theirs} value={filters} onChange={setFilters} />}

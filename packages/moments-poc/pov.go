@@ -19,6 +19,7 @@ import (
 type povRow struct {
 	Demo         string   `json:"demo"`
 	Short        string   `json:"short"`
+	Map          string   `json:"map"`
 	Round        int32    `json:"round"`
 	Side         string   `json:"side"`
 	Spawn        string   `json:"spawn"`
@@ -50,31 +51,114 @@ type povSpawn struct {
 	Y    float64 `json:"y"`
 }
 
-type povData struct {
-	Player, Map string
-	Radar       radarInfo
-	Demos       int
-	Recorded    int
-	JSON        template.JS
+// povMap is what the page needs to draw one map: its radar images and
+// scale, and its spawns. Spawn names (T1, CT3) are per map, so the Spawn
+// filter, the paths and the replay all show one map at a time.
+type povMap struct {
+	Name     string       `json:"name"`
+	W        int          `json:"w"`
+	H        int          `json:"h"`
+	Scale    float64      `json:"scale"`
+	Lower    bool         `json:"lower"`
+	Img      template.URL `json:"img"`
+	LowerImg template.URL `json:"lowerImg,omitempty"`
+	Spawns   []povSpawn   `json:"spawns"`
 }
 
-// povPage writes the round-instance browser for one player on one map:
-// every round they played in the demos given, labelled, filterable, and -
-// where clip-list's pov clips have been recorded - playable one after
-// another as a POV video of exactly the rounds the filters leave.
-func povPage(out, radarDir string, demos []*demo, mapName string, player uint64, clipsFile, videoDir string) error {
+// povData is all the template fills in; the page counts demos and clips
+// per map itself, from the rows.
+type povData struct {
+	Player string
+	JSON   template.JS
+}
+
+// povMaps resolves -map for the pov page: a comma-separated list, or "all"
+// for every map the player appears on in the demos given.
+func povMaps(spec string, demos []*demo, player uint64) []string {
+	if spec != "all" {
+		return strings.Split(spec, ",")
+	}
+	var out []string
+	for _, d := range demos {
+		if _, played := d.Names[player]; played && !contains(out, d.Map) {
+			out = append(out, d.Map)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// povPage writes the round-instance browser for one player: every round
+// they played on the maps given, labelled, filterable, and - where clip-
+// list's pov clips have been recorded - playable one after another as a POV
+// video of exactly the rounds the filters leave. One file holds every map;
+// the page shows one at a time and switches in place.
+func povPage(out, radarDir string, demos []*demo, maps []string, player uint64, clipsFiles []string, videoDir, videoBase string) error {
+	videos := map[string]povClip{}
+	for _, c := range clipsFiles {
+		v, err := povVideos(c, videoDir, videoBase, player)
+		if err != nil {
+			return err
+		}
+		for k, clip := range v {
+			videos[k] = clip
+		}
+	}
+	names := map[uint64]string{}
+	var rows []povRow
+	var pages []povMap
+	tracks := map[string]*povTrack{}
+	for _, m := range maps {
+		mr, mp, mt, err := povMapRows(radarDir, demos, m, player, videos, names)
+		if err != nil {
+			return err
+		}
+		if len(mr) == 0 {
+			continue // maps given but not played on: nothing to show
+		}
+		rows = append(rows, mr...)
+		pages = append(pages, mp)
+		for k, t := range mt {
+			tracks[k] = t
+		}
+	}
+	if len(rows) == 0 {
+		return fmt.Errorf("no round of %d on %s", player, strings.Join(maps, ", "))
+	}
+	// the map he played most first: the page opens on it
+	count := map[string]int{}
+	for _, r := range rows {
+		count[r.Map]++
+	}
+	sort.SliceStable(pages, func(i, j int) bool { return count[pages[i].Name] > count[pages[j].Name] })
+	blob, err := json.Marshal(map[string]any{"rows": rows, "maps": pages, "tracks": tracks})
+	if err != nil {
+		return err
+	}
+	f, err := os.Create(out)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return povTmpl.Execute(f, povData{
+		Player: names[player],
+		JSON:   template.JS(strings.ReplaceAll(string(blob), "</", `<\/`)),
+	})
+}
+
+// povMapRows is one map's share of the page: the player's rounds on it,
+// its radar and spawns, and the tracks of its recorded rounds. names
+// gathers every player's name as the demos are read.
+func povMapRows(radarDir string, demos []*demo, mapName string, player uint64, videos map[string]povClip, names map[uint64]string) ([]povRow, povMap, map[string]*povTrack, error) {
+	mp := povMap{Name: mapName}
 	rd, err := readRadar(radarDir, mapName)
 	if err != nil {
-		return err
+		return nil, mp, nil, err
 	}
-	videos, err := povVideos(clipsFile, videoDir, player)
-	if err != nil {
-		return err
-	}
+	mp.W, mp.H, mp.Scale, mp.Lower, mp.Img, mp.LowerImg = rd.W, rd.H, rd.Scale, rd.HasLower, rd.DataURI, rd.Lower
 	// Spawns are named from every player on the map, not only this one, so
 	// that the names cover every spawn point and agree between players.
 	var all []moments.Instance
-	names := map[uint64]string{}
 	n := 0
 	for _, d := range demos {
 		if d.Map != mapName {
@@ -87,7 +171,7 @@ func povPage(out, radarDir string, demos []*demo, mapName string, player uint64,
 		all = append(all, moments.Instances(d.Set, d.Name, d.Map)...)
 	}
 	if n == 0 {
-		return fmt.Errorf("no demo on %s", mapName)
+		return nil, mp, nil, nil
 	}
 	moments.NameSpawns(all)
 
@@ -98,7 +182,6 @@ func povPage(out, radarDir string, demos []*demo, mapName string, player uint64,
 	}
 	spawnAt := map[string]*acc{}
 	var rows []povRow
-	recorded := 0
 	for _, in := range all {
 		if in.Spawn != "" {
 			a := spawnAt[in.Spawn]
@@ -119,7 +202,7 @@ func povPage(out, radarDir string, demos []*demo, mapName string, player uint64,
 			}
 		}
 		r := povRow{
-			Demo: in.Demo, Short: short(in.Demo), Round: in.Round, Side: in.Side, Spawn: in.Spawn,
+			Demo: in.Demo, Short: short(in.Demo), Map: mapName, Round: in.Round, Side: in.Side, Spawn: in.Spawn,
 			TeamBuy: in.TeamBuy, EnemyBuy: in.EnemyBuy, Equip: in.Equip,
 			Kills: in.Kills, Headshots: in.Headshots, Weapons: in.Weapons, Classes: classes,
 			OpeningKill: in.OpeningKill, OpeningDeath: in.OpeningDeath,
@@ -131,9 +214,6 @@ func povPage(out, radarDir string, demos []*demo, mapName string, player uint64,
 		if in.KilledBy != 0 {
 			r.KilledBy = names[in.KilledBy]
 		}
-		if r.Video != "" {
-			recorded++
-		}
 		rows = append(rows, r)
 	}
 	sort.Slice(rows, func(i, j int) bool {
@@ -142,40 +222,19 @@ func povPage(out, radarDir string, demos []*demo, mapName string, player uint64,
 		}
 		return rows[i].Round < rows[j].Round
 	})
-	var spawns []povSpawn
 	for name, a := range spawnAt {
-		spawns = append(spawns, povSpawn{Name: name, Side: a.side, X: a.x / float64(a.n), Y: a.y / float64(a.n)})
+		mp.Spawns = append(mp.Spawns, povSpawn{Name: name, Side: a.side, X: a.x / float64(a.n), Y: a.y / float64(a.n)})
 	}
-	sort.Slice(spawns, func(i, j int) bool { return spawnLess(spawns[i].Name, spawns[j].Name) })
+	sort.Slice(mp.Spawns, func(i, j int) bool { return spawnLess(mp.Spawns[i].Name, mp.Spawns[j].Name) })
 
 	tracks, paths, err := povTracks(rd, demos, mapName, player, videos)
 	if err != nil {
-		return err
+		return nil, mp, nil, err
 	}
 	for i := range rows {
 		rows[i].Path = paths[rows[i].Key]
 	}
-	blob, err := json.Marshal(map[string]any{"rows": rows, "spawns": spawns, "tracks": tracks})
-	if err != nil {
-		return err
-	}
-	f, err := os.Create(out)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return povTmpl.Execute(f, povData{
-		Player: names[player], Map: mapName, Radar: rd, Demos: playedIn(rows), Recorded: recorded,
-		JSON: template.JS(strings.ReplaceAll(string(blob), "</", `<\/`)),
-	})
-}
-
-func playedIn(rows []povRow) int {
-	seen := map[string]bool{}
-	for _, r := range rows {
-		seen[r.Demo] = true
-	}
-	return len(seen)
+	return rows, mp, tracks, nil
 }
 
 // spawnLess orders T1 < T2 < T10 < CT1.
@@ -212,7 +271,13 @@ func contains(s []string, v string) bool {
 // CS Demo Manager writes sequence N of a job as
 // <videoDir>/<demo>/<run>/sequence-N-tick-*.mp4, a new <run> folder each time;
 // the newest file wins when a clip was recorded more than once.
-func povVideos(clipsFile, videoDir string, player uint64) (map[string]povClip, error) {
+//
+// The page links each clip as a file URL, which plays when the page is
+// opened off disk. A page served over http may not play a file URL, so with
+// videoBase a clip is linked as videoBase + its path inside videoDir instead:
+// "/pov-videos/" is the web app's dev server serving videoDir (POV_VIDEOS in
+// vite.config.ts).
+func povVideos(clipsFile, videoDir, videoBase string, player uint64) (map[string]povClip, error) {
 	out := map[string]povClip{}
 	if clipsFile == "" || videoDir == "" {
 		return out, nil
@@ -241,14 +306,18 @@ func povVideos(clipsFile, videoDir string, player uint64) (map[string]povClip, e
 		}
 		if best != "" {
 			u := url.URL{Scheme: "file", Path: "/" + filepath.ToSlash(best)}
-			out[fmt.Sprintf("%s/%d", c.Demo, c.Round)] = povClip{URL: u.String(), Start: c.StartTick, End: c.EndTick}
+			link := u.String()
+			if rel, err := filepath.Rel(videoDir, best); err == nil && videoBase != "" {
+				link = videoBase + (&url.URL{Path: filepath.ToSlash(rel)}).EscapedPath()
+			}
+			out[fmt.Sprintf("%s/%d", c.Demo, c.Round)] = povClip{URL: link, Start: c.StartTick, End: c.EndTick}
 		}
 	}
 	return out, nil
 }
 
 var povTmpl = template.Must(template.New("pov").Parse(`<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>{{.Player}} · round instances · {{.Map}}</title>
+<html lang="en"><head><meta charset="utf-8"><title>{{.Player}} · round instances</title>
 <style>
 :root { --surface:#191919; --panel:#222; --text:#efefef; --muted:#9c9c9c; --a:#338ced; --line:#383838; --chip:#2c2c2c; }
 * { box-sizing:border-box; }
@@ -332,7 +401,7 @@ video { width:100%; background:#000; border-radius:6px; display:block; aspect-ra
 .now { margin:8px 0 0; min-height:40px; }
 .now b { font-weight:600; }
 .controls { display:flex; gap:8px; margin-top:8px; align-items:center; }
-.list { margin:10px -14px -14px; max-height:44vh; overflow:auto; border-top:1px solid var(--line); }
+.list { margin:10px -14px -14px; max-height:calc(var(--vh, 100vh)*.44); overflow:auto; border-top:1px solid var(--line); }
 .inst { display:grid; grid-template-columns:24px minmax(0,1fr) auto; gap:4px 10px; align-items:center; padding:7px 14px; border-bottom:1px solid var(--line); cursor:pointer; }
 .inst .l1 { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .inst .l2 { margin-top:2px; line-height:1.6; }
 .inst .end { text-align:right; white-space:nowrap; }
@@ -345,6 +414,25 @@ video { width:100%; background:#000; border-radius:6px; display:block; aspect-ra
 a { color:var(--a); }
 /* one file, two pages: ?view=map is the large replay map, anything else the clips */
 body:not(.map) .map-only, body.map .pov-only { display:none !important; }
+/* Embedded (?embed): inside the web app's pro page, which has the player's
+   name, its own nav and the site's palette. The page grows to its content
+   there, so viewport heights come from the parent as --vh: 100vh inside an
+   iframe sized to its content would grow it forever. */
+html.embed { color-scheme:dark; overflow:hidden; background:#0d0d0d; }
+body.embed { --surface:#0d0d0d; --panel:#1a1a19; --chip:#242422; --line:#2c2c2a; --muted:#898781; --a:#3987e5; }
+body.embed main { max-width:none; padding:0 0 4px; }
+body.embed .head h1 { display:none; }
+/* the site's own tabs sit just above, so these share the map switch's row */
+body.embed .head { margin-bottom:14px; }
+body.embed .head .tabs { margin:0 0 0 auto; border:0; }
+.head { display:flex; align-items:center; gap:14px; flex-wrap:wrap; }
+.head h1 { margin:0; }
+.mapsw { display:flex; gap:6px; }
+.mapsw button { background:var(--chip); border:1px solid var(--line); color:var(--muted); font:inherit; font-size:13px; font-weight:600; padding:4px 12px; border-radius:999px; cursor:pointer; }
+.mapsw button:hover { color:var(--text); }
+.mapsw button[aria-pressed="true"] { color:var(--text); border-color:var(--a); }
+.mapsw button .n { font-weight:400; color:var(--muted); margin-left:6px; font-variant-numeric:tabular-nums; }
+.mapsw button:focus-visible { outline:2px solid var(--a); outline-offset:1px; }
 .tabs { display:flex; gap:2px; border-bottom:1px solid var(--line); margin:8px 0 12px; }
 .tabs button { background:none; border:0; border-bottom:2px solid transparent; margin-bottom:-1px; color:var(--muted); font:inherit; font-weight:600; padding:6px 14px; cursor:pointer; }
 .tabs button:hover { color:var(--text); }
@@ -353,7 +441,7 @@ body:not(.map) .map-only, body.map .pov-only { display:none !important; }
 .plhead { display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; }
 .plhead h2 { margin:0; } .plhead .controls { width:100%; margin-top:6px; }
 .maplayout { display:grid; grid-template-columns:minmax(0,1fr) 300px; gap:20px; align-items:start; }
-body.map #map { width:auto; height:calc(100vh - 250px); min-height:440px; max-width:100%; margin:0 auto; }
+body.map #map { width:auto; height:calc(var(--vh, 100vh) - 250px); min-height:440px; max-width:100%; margin:0 auto; }
 #anim { pointer-events:none; } #anim polyline, #anim line { fill:none; stroke-linejoin:round; stroke-linecap:round; }
 .animctl .row { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin:8px 0; }
 .animctl .row > span:first-child { color:var(--muted); font-size:12px; min-width:42px; }
@@ -364,9 +452,9 @@ body.map #map { width:auto; height:calc(100vh - 250px); min-height:440px; max-wi
 .legend svg { width:18px; height:18px; flex:none; }
 .animctl .hint { white-space:normal; }
 </style></head><body><main>
-<h1>{{.Player}} · {{.Map}}</h1>
+<div class="head"><h1>{{.Player}}</h1><div class="mapsw" id="mapSw" role="group" aria-label="Map"></div></div>
 <div class="tabs" role="tablist"><button type="button" role="tab" data-mode="pov">POV</button><button type="button" role="tab" data-mode="map">2D replay</button></div>
-<p class="sub pov-only">Every round {{.Player}} played in {{.Demos}} demo(s): spawn, round type, what happened. {{.Recorded}} recorded as POV clips (freeze end to death, or to round end if alive) - <b>Play filtered</b> watches the rounds the filters leave, one after another.</p>
+<p class="sub pov-only" id="subPov"></p>
 <p class="sub map-only">Every round the filters leave, replayed together from freeze end: where he went from each spawn, and when. Click a spawn to follow its rounds; click a route to watch that round from his view, from that moment.</p>
 
 <div class="filters" id="filters"></div>
@@ -430,7 +518,7 @@ body.map #map { width:auto; height:calc(100vh - 250px); min-height:440px; max-wi
 <section class="card" id="mapCard">
   <h2>Paths <span class="muted small">- click a spawn · scroll to zoom · drag to pan · double-click resets</span></h2>
   <div class="mapctl" id="mapCtl"></div>
-  <svg id="map" viewBox="0 0 {{.Radar.W}} {{.Radar.H}}"><defs><clipPath id="clipU"><rect id="clipURect"/></clipPath><clipPath id="clipL"><rect id="clipLRect"/></clipPath></defs><image id="upperImg" href="{{.Radar.DataURI}}" width="{{.Radar.W}}" height="{{.Radar.H}}" opacity=".6"/>{{if .Radar.HasLower}}<image id="lowerImg" href="{{.Radar.Lower}}" width="{{.Radar.W}}" height="{{.Radar.H}}" opacity=".6"/>{{end}}<g id="heat"></g><g id="paths"></g><g id="spawnDots"></g><g id="anim"></g><g id="playhead"></g><g id="floorLabels"></g></svg>
+  <svg id="map" viewBox="0 0 1024 1024"><defs><clipPath id="clipU"><rect id="clipURect"/></clipPath><clipPath id="clipL"><rect id="clipLRect"/></clipPath></defs><image id="upperImg" opacity=".6"/><image id="lowerImg" opacity=".6"/><g id="heat"></g><g id="paths"></g><g id="spawnDots"></g><g id="anim"></g><g id="playhead"></g><g id="floorLabels"></g></svg>
   <div class="small muted" id="mapNote"></div>
  </section>
 </main>
@@ -441,17 +529,27 @@ const D = {{.JSON}};
 // and the spawn picked carry over; ?view=map opens on the replay. The map
 // card is written once and moved to whichever tab is showing.
 let MODE = new URLSearchParams(location.search).get("view")==="map" ? "map" : "pov";
+const EMBED = new URLSearchParams(location.search).has("embed");
+document.documentElement.classList.toggle("embed", EMBED);
+document.body.classList.toggle("embed", EMBED);
+if (EMBED) document.querySelector(".head").appendChild(document.querySelector(".tabs"));
 function placeMode() {
  document.body.classList.toggle("map", MODE==="map");
  document.getElementById(MODE==="map" ? "bigMap" : "smallMap").appendChild(document.getElementById("mapCard"));
  for (const b of document.querySelectorAll(".tabs button")) b.setAttribute("aria-selected", String(b.dataset.mode===MODE));
 }
 placeMode();
-D.scale = {{.Radar.Scale}};
-D.lower = {{.Radar.HasLower}};
-const rows = D.rows;
+// Every map he played is in this file; the page shows one at a time (spawn
+// names, the paths and the replay all belong to one map) and the switch
+// above swaps M and rows in place. ?map= opens on one; the default is the
+// map he played most, first in D.maps.
+const PLAYER = {{.Player}};
+const mapTitle = n=>{ const s = n.replace(/^de_/,""); return s.charAt(0).toUpperCase()+s.slice(1); };
+let M = D.maps.find(m=>m.name===new URLSearchParams(location.search).get("map")) || D.maps[0];
+let rows = D.rows.filter(r=>r.map===M.name);
 const F = { side:new Set(), teamBuy:new Set(), enemyBuy:new Set(), what:new Set(), weapon:new Set(), spawn:new Set(), demo:new Set() };
-const groups = [
+let groups;
+const groupsFor = ()=>[
  ["side", "Side", ["T","CT"], (r,v)=>r.side===v],
  ["teamBuy", "Buy", ["pistol","eco","force","full"], (r,v)=>r.teamBuy===v],
  ["enemyBuy", "Against", ["pistol","eco","force","full"], (r,v)=>r.enemyBuy===v],
@@ -459,7 +557,7 @@ const groups = [
    v==="opening kill"?r.openingKill : v==="opening death"?r.openingDeath : v==="multikill"?r.kills>=2 :
    v==="no kill"?r.kills===0 : v==="survived"?!r.died : v==="save"?r.saved : v==="won"?r.won : !r.won],
  ["weapon", "Kill with", ["rifle","awp","pistol","smg","heavy","sniper","grenade"], (r,v)=>r.classes.includes(v)],
- ["spawn", "Spawn", D.spawns.map(s=>s.name), (r,v)=>r.spawn===v],
+ ["spawn", "Spawn", M.spawns.map(s=>s.name), (r,v)=>r.spawn===v],
  ["demo", "Demo", [...new Set(rows.map(r=>r.demo))], (r,v)=>r.demo===v, d=>d.replace(/^1-/,"").slice(0,8)],
 ];
 // Within a group the chosen values are alternatives (any of); across groups
@@ -478,7 +576,12 @@ function pass(r, skip) {
 // visible before it is made.
 const filtersEl = document.getElementById("filters");
 const dds = [];
-for (const [key,label,vals,test,name] of groups) {
+const clear = document.createElement("button"); clear.className="chip"; clear.textContent="Clear all";
+clear.onclick = ()=>{ for (const k in F) F[k].clear(); render(); };
+// rebuilt on a map switch: the Spawn and Demo choices are that map's
+function buildFilters() {
+ groups = groupsFor(); filtersEl.innerHTML = ""; dds.length = 0;
+ for (const [key,label,vals,test,name] of groups) {
  const w = document.createElement("div"); w.className="dd";
  const b = document.createElement("button"); b.type="button"; b.className="ddbtn";
  b.setAttribute("aria-haspopup","true"); b.setAttribute("aria-expanded","false");
@@ -495,7 +598,10 @@ for (const [key,label,vals,test,name] of groups) {
  b.onclick = e=>{ e.stopPropagation(); const open = p.hidden; closeDropdowns(); p.hidden = !open; b.setAttribute("aria-expanded", String(open)); };
  w.append(b,p); filtersEl.appendChild(w);
  dds.push({key,label,vals,test,name,b,p,labels});
+ }
+ filtersEl.appendChild(clear);
 }
+buildFilters();
 function closeDropdowns(){ for (const d of dds) { d.p.hidden=true; d.b.setAttribute("aria-expanded","false"); } }
 document.addEventListener("click", e=>{ if (!e.target.closest(".dd")) closeDropdowns(); });
 document.addEventListener("keydown", e=>{ if (e.key==="Escape") closeDropdowns(); });
@@ -517,9 +623,6 @@ function syncFilters() {
   });
  }
 }
-const clear = document.createElement("button"); clear.className="chip"; clear.textContent="Clear all";
-clear.onclick = ()=>{ for (const k in F) F[k].clear(); render(); };
-filtersEl.appendChild(clear);
 
 const pct = (a,b)=>b?Math.round(100*a/b)+"%":"-";
 let shown = [], playing = -1, auto = false;
@@ -537,7 +640,7 @@ function render() {
  drawMap(per);
  const t = document.getElementById("bySpawn");
  let h = "<tr><th>Spawn</th><th>Rounds</th><th>Opening kill</th><th>Opening death</th><th>Won</th><th>Kills/rd</th></tr>";
- const names = D.spawns.map(s=>s.name).filter(n=>per[n]);
+ const names = M.spawns.map(s=>s.name).filter(n=>per[n]);
  const tot = base.length;
  for (const n of [...names, "all"]) {
   const rs = n==="all" ? base : per[n];
@@ -566,7 +669,7 @@ function render() {
  document.getElementById("count").textContent = shown.length+" rounds · "+v+" recorded";
 }
 // ---- the whole map: every spawn, and the routes from the one picked ----
-const SVGNS = "http://www.w3.org/2000/svg", MAPW = {{.Radar.W}};
+const SVGNS = "http://www.w3.org/2000/svg";
 const SIDE = {T:"#e8a93a", CT:"#5fa8ef"};
 // One click, one spawn: a click replaces the choice, a second click clears
 // it. The Spawn dropdown still takes several, and then all their routes show.
@@ -592,30 +695,43 @@ let hoverKey = null;
 // wide and short, so stacked each floor gets the column's full width. Both
 // floors share the crop, so a spot below sits straight under the same spot
 // above, and each stretch of a route is drawn on the floor he was on.
-const TWO = D.lower;
-const [VIEW, ASP, PH, DY] = (()=>{
- let x0=Infinity, y0=Infinity, x1=-Infinity, y1=-Infinity;
- const add=(x,y)=>{ x0=Math.min(x0,x); y0=Math.min(y0,y); x1=Math.max(x1,x); y1=Math.max(y1,y); };
- for (const r of rows) if (r.path) { const P=r.path.pts; for (let i=0;i<P.length;i+=2) add(P[i]/10,P[i+1]/10); for (const k of r.path.kills||[]) add(k[2]/10,k[3]/10); }
- for (const s of D.spawns) add(s.x,s.y);
- if (!isFinite(x0)) return [[0,0,MAPW], 1, MAPW, 0];
- const cx=(x0+x1)/2, cy=(y0+y1)/2;
- if (!TWO) { const side = Math.max(x1-x0, y1-y0)*1.08 + 20; return [[cx-side/2, cy-side/2, side], 1, side, 0]; }
- const w = (x1-x0)*1.08 + 20, h = Math.max((y1-y0)*1.08 + 20, w*0.45), dy = h*1.04;
- return [[cx-w/2, cy-h/2, dy+h], w/(dy+h), h, dy];
-})();
+// setGeometry works all of that out for the map showing, M, and sets the
+// map's images, floors and home view: at load and on every map switch.
+let TWO, VIEW, ASP, PH, DY;
+function setGeometry() {
+ TWO = M.lower;
+ [VIEW, ASP, PH, DY] = (()=>{
+  let x0=Infinity, y0=Infinity, x1=-Infinity, y1=-Infinity;
+  const add=(x,y)=>{ x0=Math.min(x0,x); y0=Math.min(y0,y); x1=Math.max(x1,x); y1=Math.max(y1,y); };
+  for (const r of rows) if (r.path) { const P=r.path.pts; for (let i=0;i<P.length;i+=2) add(P[i]/10,P[i+1]/10); for (const k of r.path.kills||[]) add(k[2]/10,k[3]/10); }
+  for (const s of M.spawns) add(s.x,s.y);
+  if (!isFinite(x0)) return [[0,0,M.w], 1, M.w, 0];
+  const cx=(x0+x1)/2, cy=(y0+y1)/2;
+  if (!TWO) { const side = Math.max(x1-x0, y1-y0)*1.08 + 20; return [[cx-side/2, cy-side/2, side], 1, side, 0]; }
+  const w = (x1-x0)*1.08 + 20, h = Math.max((y1-y0)*1.08 + 20, w*0.45), dy = h*1.04;
+  return [[cx-w/2, cy-h/2, dy+h], w/(dy+h), h, dy];
+ })();
+ const svg = document.getElementById("map"), up = document.getElementById("upperImg"), lo = document.getElementById("lowerImg");
+ for (const [im, href] of [[up, M.img], [lo, M.lowerImg||""]]) { im.setAttribute("href", href); im.setAttribute("width", M.w); im.setAttribute("height", M.h); }
+ lo.style.display = TWO ? "" : "none";
+ if (TWO) {
+  const PW = VIEW[2]*ASP;
+  for (const [id,dy] of [["clipURect",0],["clipLRect",DY]]) {
+   const c = document.getElementById(id);
+   c.setAttribute("x", VIEW[0]); c.setAttribute("y", VIEW[1]+dy); c.setAttribute("width", PW); c.setAttribute("height", PH);
+  }
+  up.setAttribute("clip-path", "url(#clipU)");
+  lo.setAttribute("y", DY); lo.setAttribute("clip-path", "url(#clipL)");
+  svg.style.aspectRatio = ASP;
+ } else {
+  up.removeAttribute("clip-path"); lo.removeAttribute("clip-path"); svg.style.aspectRatio = "";
+ }
+ svg.setAttribute("viewBox", VIEW[0]+" "+VIEW[1]+" "+VIEW[2]*ASP+" "+VIEW[2]);
+ svg.classList.remove("zoomed");
+}
+setGeometry();
 const floorY = (y, low)=> low ? y+DY : y;
 const lowSet = p => p._low || (p._low = new Set(p.low||[]));
-if (TWO) {
- const PW = VIEW[2]*ASP;
- for (const [id,dy] of [["clipURect",0],["clipLRect",DY]]) {
-  const c = document.getElementById(id);
-  c.setAttribute("x", VIEW[0]); c.setAttribute("y", VIEW[1]+dy); c.setAttribute("width", PW); c.setAttribute("height", PH);
- }
- document.getElementById("upperImg").setAttribute("clip-path", "url(#clipU)");
- const li = document.getElementById("lowerImg"); li.setAttribute("y", DY); li.setAttribute("clip-path", "url(#clipL)");
- document.getElementById("map").style.aspectRatio = ASP;
-}
 // ---- heatmap: where he was, over the rounds the filters leave ----
 // Built once per set of rounds and mode on a grid over the home view, then
 // placed as an image, so zooming and panning only move it.
@@ -806,7 +922,7 @@ function drawMap(per) {
   }
   pg.appendChild(g);
  }
- for (const s of D.spawns) {
+ for (const s of M.spawns) {
   if (F.side.size && !F.side.has(s.side)) continue;
   const n = (per[s.name]||[]).length, rad = u*(1.4+0.55*Math.sqrt(n));
   const g = el("g", {class:"spawn"+(F.spawn.has(s.name)?" on":"")+(F.spawn.size && !F.spawn.has(s.name)?" dim":"")});
@@ -849,10 +965,9 @@ render();
 // ---- radar: drawn from the demo's own positions, synced to the video ----
 // Video time t is the clip's start tick + t*rate (measured: every clip runs
 // exactly its tick span), so sample t*rate/step of the clip's track.
-const radarImg = new Image();
-radarImg.src = document.getElementById("upperImg").getAttribute("href");
-const lowerImg = new Image();
-if (TWO) lowerImg.src = document.getElementById("lowerImg").getAttribute("href");
+const radarImg = new Image(), lowerImg = new Image();
+function setRadarImgs() { radarImg.src = M.img; if (TWO) lowerImg.src = M.lowerImg; }
+setRadarImgs();
 const cv = document.getElementById("radar"), cx = cv.getContext("2d");
 // Off by default: CS2's own HUD radar is in the footage and is preferred,
 // since it shows what he saw. Kept for whole-map context, all ten players.
@@ -889,7 +1004,7 @@ function draw() {
  });
  const me = P.find(p=>p.self);
  // view: 2400 world units across around him, or the whole radar image
- const span = opt.follow && me ? 2400/(D.scale||5) : Math.max(radarImg.width,1024);
+ const span = opt.follow && me ? 2400/(M.scale||5) : Math.max(radarImg.width,1024);
  const ox = opt.follow && me ? me.x-span/2 : 0, oy = opt.follow && me ? me.y-span/2 : 0;
  const s = PW/span, X = x=>(x-ox)*s, Y = y=>(y-oy)*s, u = PW/170;
  cx.clearRect(0,0,cv.width,cv.height);
@@ -1144,21 +1259,70 @@ document.addEventListener("keydown", e=>{
 window.addEventListener("resize", draw);
 // setMode switches tabs. Leaving one stops what it was playing: the video
 // on the way to the replay, the replay on the way back.
+// pageURL is the page as it stands: the map (unless the default) and the tab.
+function pageURL() {
+ const q = new URLSearchParams();
+ if (M!==D.maps[0]) q.set("map", M.name);
+ if (MODE==="map") q.set("view", "map");
+ if (EMBED) q.set("embed", "1");
+ return "?"+q.toString();
+}
 function setMode(m, push) {
  if (m===MODE) return;
  MODE = m;
  // pushState so Back returns to the other tab; refused on some file pages
- if (push) try { history.pushState(null, "", m==="map" ? "?view=map" : "?"); } catch (e) {}
+ if (push) try { history.pushState(null, "", pageURL()); } catch (e) {}
  if (m==="map") vid.pause(); else aToggle(false);
  placeMode(); drawMap(lastPer); draw();
 }
 for (const b of document.querySelectorAll(".tabs button")) b.onclick = ()=>setMode(b.dataset.mode, true);
-window.addEventListener("popstate", ()=>setMode(new URLSearchParams(location.search).get("view")==="map" ? "map" : "pov", false));
+window.addEventListener("popstate", ()=>{
+ const q = new URLSearchParams(location.search);
+ setMap(q.get("map") || D.maps[0].name, false);
+ setMode(q.get("view")==="map" ? "map" : "pov", false);
+});
+// ---- the map switch: the filters that mean the same on every map stay ----
+function mapSwitch() {
+ const w = document.getElementById("mapSw"); w.innerHTML = "";
+ for (const m of D.maps) {
+  const b = document.createElement("button"); b.type = "button";
+  b.textContent = mapTitle(m.name);
+  const n = document.createElement("span"); n.className = "n"; n.textContent = D.rows.filter(r=>r.map===m.name).length;
+  b.appendChild(n); b.title = n.textContent+" rounds on "+m.name;
+  b.setAttribute("aria-pressed", String(m===M));
+  b.onclick = ()=>setMap(m.name, true);
+  w.appendChild(b);
+ }
+}
+function subText() {
+ const demos = new Set(rows.map(r=>r.demo)).size, rec = rows.filter(r=>r.video).length;
+ document.getElementById("subPov").innerHTML = "";
+ document.getElementById("subPov").append("Every round "+PLAYER+" played on "+mapTitle(M.name)+" in "+demos+" demo(s): spawn, round type, what happened. "+rec+
+  " recorded as POV clips (freeze end to death, or to round end if alive) - ", Object.assign(document.createElement("b"), {textContent:"Play filtered"}), " watches the rounds the filters leave, one after another.");
+}
+// setMap switches map. Spawn and demo choices are the old map's, so they go;
+// side, buy, round and weapon mean the same everywhere and stay. What was
+// playing belongs to the old map and stops.
+function setMap(name, push) {
+ const m = D.maps.find(x=>x.name===name);
+ if (!m || m===M) return;
+ M = m; rows = D.rows.filter(r=>r.map===M.name);
+ F.spawn.clear(); F.demo.clear();
+ auto = false; vid.pause(); vid.removeAttribute("src"); vid.load(); setTrack(null);
+ document.getElementById("now").innerHTML = '<span class="muted">Pick a round from the playlist, or Play filtered.</span>';
+ aToggle(false); aT = 0; hoverKey = null; heatCache.key = "";
+ setGeometry(); setRadarImgs(); cur = VIEW.slice();
+ buildFilters(); mapSwitch(); subText();
+ if (push) try { history.pushState(null, "", pageURL()); } catch (e) {}
+ render();
+}
+mapSwitch(); subText();
 // #r=<demo>/<round>&t=<seconds> opens that round paused at that moment: a
 // link to one moment of one clip.
 (function(){
  const h = new URLSearchParams(location.hash.slice(1)), key = h.get("r");
  if (!key) return;
+ const row = D.rows.find(r=>r.key===key); if (row) setMap(row.map, false);
  const i = shown.findIndex(r=>r.key===key && r.video); if (i<0) return;
  play(i); vid.pause();
  vid.addEventListener("loadedmetadata", ()=>{ vid.currentTime = +h.get("t")||0; }, {once:true});

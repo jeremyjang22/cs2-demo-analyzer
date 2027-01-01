@@ -64,9 +64,10 @@ func main() {
 		uplayer = flag.Uint64("utility", 76561198074762801, "whose throws the utility library shows (default m0NESY)")
 		radar   = flag.String("radar", filepath.Join("..", "assets", "radar"), "radar images and .txt files")
 	)
-	povOut := flag.String("pov", "", "write the round-instance page for -a on -map here")
-	clipsF := flag.String("clips", "", "with -pov: clip-list's clips.json holding -a's pov clips")
+	povOut := flag.String("pov", "", "write the round-instance page for -a here, on -map: a comma-separated list, or all for every map -a played")
+	clipsF := flag.String("clips", "", "with -pov: clip-list's clips.json holding -a's pov clips; several, comma-separated")
 	videoD := flag.String("videos", "", "with -pov: the folder CS Demo Manager recorded those clips into")
+	videoB := flag.String("video-base", "", "with -pov: link clips as this prefix + their path inside -videos, not as file URLs; /pov-videos/ for the web app's dev server")
 	dump := flag.Bool("dump", false, "print the -utility player's smokes on -map, one per line, and exit")
 	flag.Parse()
 	log.SetFlags(0)
@@ -103,7 +104,11 @@ func main() {
 	}
 
 	if *povOut != "" {
-		if err := povPage(*povOut, *radar, demos, *mapName, *playerA, *clipsF, *videoD); err != nil {
+		var clips []string
+		if *clipsF != "" {
+			clips = strings.Split(*clipsF, ",")
+		}
+		if err := povPage(*povOut, *radar, demos, povMaps(*mapName, demos, *playerA), *playerA, clips, *videoD, *videoB); err != nil {
 			log.Fatalf("pov page: %v", err)
 		}
 		log.Printf("wrote %s", *povOut)
