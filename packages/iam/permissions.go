@@ -4,7 +4,7 @@
 //   - admin accounts: an email address, signed in to the admin dashboard
 //     through Cloudflare Access (packages/admin). They hold admin roles.
 //   - site accounts: a Steam account, signed in to the public site. They
-//     hold site roles - today, only uploader.
+//     hold site roles: uploader, and pro-viewer.
 //
 // A role belongs to one of the two scopes, as does every permission, so an
 // admin role can only ever be held by an email and a site role only by a
@@ -61,8 +61,13 @@ const (
 	ManageRoles Permission = "roles.manage"
 
 	// UploadDemos uploads demos through the site. What the uploaders
-	// allowlist used to be, and the one site permission.
+	// allowlist used to be.
 	UploadDemos Permission = "demos.upload"
+	// ViewPros sees the demos declared visibility "pros": the pros' games.
+	// The Worker checks it, not the API - from the list catalog writes to
+	// the bucket (catalog.ViewersKey), since it decides on every payload
+	// request and the API may be asleep.
+	ViewPros Permission = "pros.view"
 )
 
 // Everything is a role permission meaning every admin permission, including
@@ -89,6 +94,7 @@ var All = []Described{
 	{ManageAdmins, Admin, "Grant and revoke admin roles on admin accounts, up to the permissions they hold themselves."},
 	{ManageRoles, Admin, "Create, change and delete custom roles; admin roles only up to the permissions they hold themselves."},
 	{UploadDemos, Site, "Upload demos through the site."},
+	{ViewPros, Site, "See the pros' games: every demo whose visibility is pros."},
 }
 
 // ScopeOf is the scope of a permission, or "" for one the code does not
@@ -134,6 +140,12 @@ var Builtins = []Role{
 		Scope:       Site,
 		Description: "Uploads demos through the site.",
 		Permissions: perms(UploadDemos),
+	},
+	{
+		Name:        "pro-viewer",
+		Scope:       Site,
+		Description: "Sees the pros' games: every demo whose visibility is pros.",
+		Permissions: perms(ViewPros),
 	},
 }
 

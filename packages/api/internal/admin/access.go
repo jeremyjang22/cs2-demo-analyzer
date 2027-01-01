@@ -104,7 +104,27 @@ func (s *Service) grantSite(w http.ResponseWriter, r *http.Request, by iam.Actor
 		return
 	}
 	s.Log.Info("site role granted", "steamid", steamid, "role", req.Role, "by", by.Email, "new", added)
-	writeJSON(w, http.StatusOK, map[string]any{"steamid": steamid, "role": req.Role, "added": added})
+	writeJSON(w, http.StatusOK, s.viewersChanged(r.Context(), map[string]any{"steamid": steamid, "role": req.Role, "added": added}))
+}
+
+// viewersChanged rewrites the Worker's list of who sees the pros' demos after
+// a change to site roles, and adds to body what went wrong if it could not.
+// Every site role change does it, not only pro-viewer's: a custom role can
+// hold pros.view too, and the list is one query and one small file.
+//
+// The change itself is saved either way. A failure is said loudly because
+// the old list stays in force until the next publish - after a revoke, that
+// is someone still let in.
+func (s *Service) viewersChanged(ctx context.Context, body map[string]any) map[string]any {
+	if s.Publisher == nil {
+		body["publishError"] = "saved, but this server cannot write the site's access list (it needs the bucket keys): run demo-catalog publish for it to take effect"
+		return body
+	}
+	if _, err := s.Publisher.PublishViewers(ctx); err != nil {
+		s.Log.Error("admin: access list after a site role change", "err", err)
+		body["publishError"] = "saved, but the site's access list was not rewritten, so the site still goes by the old one: " + err.Error()
+	}
+	return body
 }
 
 func (s *Service) resolve(ctx context.Context, account string) (string, error) {
@@ -135,7 +155,7 @@ func (s *Service) revokeSite(w http.ResponseWriter, r *http.Request, by iam.Acto
 		return
 	}
 	s.Log.Info("site role revoked", "steamid", steamid, "role", role, "by", by.Email, "held", removed)
-	writeJSON(w, http.StatusOK, map[string]any{"steamid": steamid, "role": role, "removed": removed})
+	writeJSON(w, http.StatusOK, s.viewersChanged(r.Context(), map[string]any{"steamid": steamid, "role": role, "removed": removed}))
 }
 
 type roleBody struct {
@@ -156,7 +176,7 @@ func (s *Service) createRole(w http.ResponseWriter, r *http.Request, by iam.Acto
 		s.fail(w, "create role", err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]string{"name": role.Name})
+	writeJSON(w, http.StatusCreated, s.viewersChanged(r.Context(), map[string]any{"name": role.Name}))
 }
 
 func (s *Service) updateRole(w http.ResponseWriter, r *http.Request, by iam.Actor) {
@@ -170,7 +190,7 @@ func (s *Service) updateRole(w http.ResponseWriter, r *http.Request, by iam.Acto
 		s.fail(w, "update role", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"name": role.Name})
+	writeJSON(w, http.StatusOK, s.viewersChanged(r.Context(), map[string]any{"name": role.Name}))
 }
 
 func (s *Service) deleteRole(w http.ResponseWriter, r *http.Request, by iam.Actor) {
@@ -179,7 +199,7 @@ func (s *Service) deleteRole(w http.ResponseWriter, r *http.Request, by iam.Acto
 		s.fail(w, "delete role", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"name": name})
+	writeJSON(w, http.StatusOK, s.viewersChanged(r.Context(), map[string]any{"name": name}))
 }
 
 func (s *Service) audit(w http.ResponseWriter, r *http.Request, _ iam.Actor) {

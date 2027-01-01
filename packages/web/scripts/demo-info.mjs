@@ -14,7 +14,7 @@
  * Pure functions over parsed JSON, so they are tested without touching disk.
  */
 
-export const VISIBILITIES = ["public", "link", "private"];
+export const VISIBILITIES = ["public", "pros", "link", "private"];
 export const KINDS = ["pug", "match"];
 
 const STEAMID = /^\d{17}$/;

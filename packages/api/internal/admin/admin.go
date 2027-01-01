@@ -40,10 +40,12 @@ type Bucket interface {
 	Get(ctx context.Context, key string) ([]byte, error)
 }
 
-// Publisher regenerates the demo index after a demo's declaration changes:
-// *catalog.Publisher, or nil when the server cannot publish.
+// Publisher regenerates the demo index after a demo's declaration changes,
+// and the Worker's list of who sees the pros' demos after a site role
+// changes: *catalog.Publisher, or nil when the server cannot publish.
 type Publisher interface {
 	Publish(ctx context.Context, unlisting ...string) (catalog.Change, error)
+	PublishViewers(ctx context.Context) (int, error)
 }
 
 type Service struct {

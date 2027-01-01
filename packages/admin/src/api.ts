@@ -203,7 +203,7 @@ export interface Telemetry {
 export interface DemoRow {
   name: string;
   status: string;
-  visibility: "public" | "link" | "private";
+  visibility: "public" | "pros" | "link" | "private";
   owner?: string;
   ownerName?: string;
   uploader?: string;

@@ -10,6 +10,7 @@
  */
 
 import catalog from "./pros.json";
+import type { Me } from "./api";
 import type { DemoSummary } from "./payload";
 
 export interface Pro {
@@ -23,6 +24,16 @@ export const PROS: Pro[] = catalog.pros;
 
 export function proBySlug(slug: string | undefined): Pro | undefined {
   return PROS.find((p) => p.slug === slug);
+}
+
+/**
+ * Whether this account sees every pro game - the demos declared visibility
+ * "pros", open to the pro-viewer role - or only what is public, which is the
+ * samples. The Worker filters the index either way; this only decides whether
+ * the Pros pages say that more exists.
+ */
+export function seesAllPros(me: Me | null): boolean {
+  return me?.permissions?.includes("pros.view") ?? false;
 }
 
 export type KindFilter = "all" | "pug" | "match";
