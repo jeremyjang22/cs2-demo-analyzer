@@ -18,6 +18,7 @@
  */
 
 import { cacheControl, canOpen, demoOfKey, indexFor, parseIndex, prosViewers, type Index, type Viewer } from "./access";
+import { contentRange, ifRangeHolds, parseRange, resolveRange, type Span } from "./range";
 import { viewerOf } from "./session";
 
 interface Env {
@@ -107,6 +108,10 @@ async function proxyToApi(request: Request, url: URL, env: Env): Promise<Respons
  * demo's folder is served only if that demo's entry allows it. A demo someone
  * may not open answers exactly like one that does not exist, so the names of
  * private demos are not discoverable by guessing.
+ *
+ * A Range request (a video seeking) gets 206 and exactly the bytes asked for,
+ * or 416 when the range is past the end - after the access check, like any
+ * other request (range.ts).
  */
 async function serveDemo(request: Request, url: URL, env: Env): Promise<Response> {
   if (!env.DEMOS) {
@@ -136,9 +141,30 @@ async function serveDemo(request: Request, url: URL, env: Env): Promise<Response
     return json({ error: `no such demo payload: ${key}` }, 404);
   }
 
+  // The size is needed to answer a range exactly - a range past the end is
+  // 416, one running over it is cut short - so a range request asks R2 for
+  // the file's metadata first. Whole-file requests skip that.
+  let span: Span | null = null;
+  const asked = parseRange(request.headers.get("range"));
+  if (asked) {
+    const head = await env.DEMOS.head(key);
+    if (head === null) {
+      return json({ error: `no such demo payload: ${key}` }, 404);
+    }
+    if (ifRangeHolds(request.headers.get("if-range"), head.httpEtag)) {
+      span = resolveRange(asked, head.size);
+      if (span === null) {
+        return new Response(null, {
+          status: 416,
+          headers: { "content-range": contentRange(null, head.size), "accept-ranges": "bytes" },
+        });
+      }
+    }
+  }
+
   const object = await env.DEMOS.get(key, {
     onlyIf: request.headers,
-    range: request.headers,
+    range: span ? { offset: span.start, length: span.end - span.start + 1 } : undefined,
   });
 
   if (object === null) {
@@ -157,11 +183,17 @@ async function serveDemo(request: Request, url: URL, env: Env): Promise<Response
   if (!headers.has("content-type")) {
     headers.set("content-type", "application/json; charset=utf-8");
   }
+  headers.set("accept-ranges", "bytes");
 
   // A body is absent when the conditional request matched (304) or on HEAD.
   const body = "body" in object ? object.body : null;
   if (body === null) {
     return new Response(null, { status: 304, headers });
+  }
+  if (span) {
+    headers.set("content-range", contentRange(span, object.size));
+    headers.set("content-length", String(span.end - span.start + 1));
+    return new Response(body, { status: 206, headers });
   }
   return new Response(body, { headers });
 }
