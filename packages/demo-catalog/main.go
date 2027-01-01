@@ -9,6 +9,8 @@
 //	demo-catalog set nukepug -event ""        # an empty value clears a field
 //	demo-catalog unlist nukepug               # off the site; files stay in the bucket
 //	demo-catalog publish [-dry-run]           # regenerate the index from the database
+//	demo-catalog clips -list clips.json -videos D:/videos [-dry-run]
+//	                                          # re-encode recorded POV clips, publish them
 //	demo-catalog import [-apply]              # once: register what the old index listed
 //	demo-catalog members                      # who holds which role (packages/iam)
 //	demo-catalog roles                        # what each role may do
@@ -57,6 +59,9 @@ const usage = `usage: demo-catalog <command> [flags]
   unlist <name>...          take demos off the site (their files stay in the bucket)
   publish [-dry-run]        regenerate data/index.json from the database
   import [-apply]           once: register every demo the published index lists
+  clips -list <clips.json> -videos <dir> [-ffmpeg <exe>] [-dry-run]
+                            publish recorded POV clips beside their games: each is
+                            re-encoded (720p60) and listed in the game's clips.json
   members                   who holds which role
   roles                     what each role may do
   grant <account> <role> [-note "who"]    give an account a role (at once, no restart)
@@ -88,9 +93,13 @@ func run(args []string) error {
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	envPath := fs.String("env", filepath.Join("api", ".env"), "settings file, for variables not already set")
 	dataDir := fs.String("data", filepath.Join("web", "public", "data"), "where put finds a demo given by name")
-	dryRun := fs.Bool("dry-run", false, "publish: say what would change, change nothing")
+	dryRun := fs.Bool("dry-run", false, "publish, clips: say what would change, change nothing")
 	apply := fs.Bool("apply", false, "import: write the rows (without it, only compares)")
 	note := fs.String("note", "", "grant: who this is, for whoever reads the list later")
+	clipList := fs.String("list", "", "clips: the clip list the clips were recorded from (clip-list's clips.json)")
+	videos := fs.String("videos", "", "clips: CS Demo Manager's output folder, holding <demo>/<run>/sequence-*.mp4")
+	ffmpeg := fs.String("ffmpeg", envOr("FFMPEG", "ffmpeg"), "clips: the ffmpeg to re-encode with (or set FFMPEG)")
+	cache := fs.String("cache", filepath.Join("..", "out", "_clips"), "clips: where re-encoded clips are kept, so a second run skips them")
 	decl := declFlags(fs)
 	if err := fs.Parse(interleave(args)); err != nil {
 		return err
@@ -127,6 +136,8 @@ func run(args []string) error {
 		return publish(ctx, p, *dryRun, nil)
 	case "import":
 		return importPublished(ctx, p, *apply)
+	case "clips":
+		return clips(ctx, p, clipOptions{list: *clipList, videos: *videos, ffmpeg: *ffmpeg, cache: *cache, dryRun: *dryRun})
 	}
 	return fmt.Errorf("no command %q\n\n%s", cmd, usage)
 }
@@ -537,6 +548,13 @@ func interleave(args []string) []string {
 		}
 	}
 	return append(flags, rest...)
+}
+
+func envOr(name, fallback string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return fallback
 }
 
 func isBool(name string) bool { return name == "dry-run" || name == "apply" }

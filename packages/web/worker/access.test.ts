@@ -150,9 +150,16 @@ describe("demoOfKey", () => {
     }
   });
 
+  // A POV clip is a file deeper in the game's folder, and the game's entry
+  // gates it (packages/povclips).
+  it("names the demo of a file anywhere inside its folder", () => {
+    expect(demoOfKey("data/m0nesy-2/pov/76561198000000001/18.mp4")).toBe("m0nesy-2");
+    expect(demoOfKey("data/m0nesy-2/clips.json")).toBe("m0nesy-2");
+  });
+
   it("is null for anything that is not a file in a demo folder", () => {
-    for (const key of ["data/index.json", "data/a/b/c.json", "data//x.json",
-      "other/nukepug/movement.json", "data/../movement.json"]) {
+    for (const key of ["data/index.json", "data//x.json", "data/a//b.mp4", "data/a/./b.mp4",
+      "data/a/b/../c.mp4", "data/a/", "other/nukepug/movement.json", "data/../movement.json"]) {
       expect(demoOfKey(key)).toBeNull();
     }
   });
