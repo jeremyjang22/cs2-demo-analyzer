@@ -1,8 +1,9 @@
 // Package export turns a demo into what the web app serves: the replay
-// payload (movement.json) and its analytics page (analytics.json), in a
-// folder named after the demo.
+// payload (movement.json), its analytics page (analytics.json) and every
+// player's rounds for a pro's Rounds tab (rounds.json), in a folder named
+// after the demo.
 //
-// A .dem is parsed once and both files are built as the rounds stream past,
+// A .dem is parsed once and the files are built as the rounds stream past,
 // so nothing is written in between and memory holds one round of ticks at a
 // time. A parsed CSV folder is read back with csvsource and gives exactly the
 // payload the .dem would have.
@@ -28,6 +29,7 @@ import (
 	"github.com/jeremyjang22/cs2-demo-analyzer/packages/collector/csvsink"
 	"github.com/jeremyjang22/cs2-demo-analyzer/packages/collector/csvsource"
 	"github.com/jeremyjang22/cs2-demo-analyzer/packages/payload"
+	"github.com/jeremyjang22/cs2-demo-analyzer/packages/rounds"
 )
 
 // Options is how to build. The zero value is not usable: Radar is required.
@@ -46,12 +48,15 @@ type Result struct {
 	Rounds  int
 	Players int
 	Bytes   int // movement.json
-	Took    time.Duration
+	// RoundsBytes is rounds.json, which is as large again as the payload
+	// can be: every player's route, in every round.
+	RoundsBytes int
+	Took        time.Duration
 }
 
 func (r Result) String() string {
-	return fmt.Sprintf("%s: %s, %d rounds, %d players, %d KB, %.1fs -> %s",
-		r.Name, r.Map, r.Rounds, r.Players, r.Bytes/1024, r.Took.Seconds(), r.Dir)
+	return fmt.Sprintf("%s: %s, %d rounds, %d players, %d KB (+%d KB of rounds), %.1fs -> %s",
+		r.Name, r.Map, r.Rounds, r.Players, r.Bytes/1024, r.RoundsBytes/1024, r.Took.Seconds(), r.Dir)
 }
 
 // Write builds in (a .dem, a .dem.zst or a parsed CSV folder) into
@@ -70,6 +75,7 @@ func Write(in, out, name string, o Options) (Result, error) {
 	var (
 		builder *payload.Builder
 		match   *analytics.Match
+		rb      *rounds.Builder
 	)
 	if st.IsDir() {
 		f, err := csvsource.Open(in)
@@ -82,8 +88,11 @@ func Write(in, out, name string, o Options) (Result, error) {
 		builder = payload.NewBuilder(name, o.Radar, o.Hz)
 		builder.SetMap(f.Manifest.Map)
 		builder.SetTickRate(f.Manifest.TickRate)
+		rb = rounds.NewBuilder(name, o.Radar, rounds.DefaultHz)
+		rb.SetMap(f.Manifest.Map)
+		rb.SetTickRate(f.Manifest.TickRate)
 		match = &analytics.Match{Name: name, Map: f.Manifest.Map, TickRate: f.Manifest.TickRate, Names: f.Names}
-		if err := f.Run(&both{builder, match, o.Progress}); err != nil {
+		if err := f.Run(multi{&both{builder, match, o.Progress}, rb}); err != nil {
 			return Result{}, err
 		}
 	} else {
@@ -94,8 +103,9 @@ func Write(in, out, name string, o Options) (Result, error) {
 			name = collector.DemoName(in)
 		}
 		builder = payload.NewBuilder(name, o.Radar, o.Hz)
+		rb = rounds.NewBuilder(name, o.Radar, rounds.DefaultHz)
 		match = &analytics.Match{Name: name}
-		if err := parse(in, name, o, builder, match); err != nil {
+		if err := parse(in, name, o, builder, rb, match); err != nil {
 			return Result{}, err
 		}
 	}
@@ -118,15 +128,26 @@ func Write(in, out, name string, o Options) (Result, error) {
 	if err := analytics.WriteGame(out, match, nil); err != nil {
 		return Result{}, err
 	}
+	rf, err := rb.Finish(match.Names)
+	if err != nil {
+		return Result{}, err
+	}
+	rraw, err := json.Marshal(rf)
+	if err != nil {
+		return Result{}, err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "rounds.json"), rraw, 0o644); err != nil {
+		return Result{}, err
+	}
 	return Result{
 		Name: name, Dir: dir, Map: p.Map, Rounds: p.Demos[0].Rounds, Players: len(p.Players),
-		Bytes: len(raw), Took: time.Since(start),
+		Bytes: len(raw), RoundsBytes: len(rraw), Took: time.Since(start),
 	}, nil
 }
 
-// parse runs the collector over a .dem, feeding the payload and the analytics
-// (and the CSV folder, with Options.CSV) from the one pass.
-func parse(path, name string, o Options, builder *payload.Builder, match *analytics.Match) error {
+// parse runs the collector over a .dem, feeding the payload, the rounds and
+// the analytics (and the CSV folder, with Options.CSV) from the one pass.
+func parse(path, name string, o Options, builder *payload.Builder, rb *rounds.Builder, match *analytics.Match) error {
 	f, err := collector.OpenDemo(path)
 	if err != nil {
 		return err
@@ -135,7 +156,7 @@ func parse(path, name string, o Options, builder *payload.Builder, match *analyt
 	parser := demoinfocs.NewParser(f)
 	defer parser.Close()
 
-	sinks := multi{&both{builder, match, o.Progress}}
+	sinks := multi{&both{builder, match, o.Progress}, rb}
 	var csv *csvsink.Sink
 	if o.CSV != "" {
 		csv, err = csvsink.New(filepath.Join(o.CSV, name), csvsink.Meta{
@@ -150,6 +171,7 @@ func parse(path, name string, o Options, builder *payload.Builder, match *analyt
 	parser.RegisterNetMessageHandler(func(m *msg.CDemoFileHeader) {
 		match.Map = m.GetMapName()
 		builder.SetMap(match.Map)
+		rb.SetMap(match.Map)
 		if csv != nil {
 			csv.SetMap(match.Map)
 		}
@@ -162,6 +184,7 @@ func parse(path, name string, o Options, builder *payload.Builder, match *analyt
 			rate := 1 / float64(interval)
 			match.TickRate = rate
 			builder.SetTickRate(rate)
+			rb.SetTickRate(rate)
 			c.SetTickRate(rate)
 			if csv != nil {
 				csv.SetTickRate(rate)

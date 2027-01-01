@@ -136,6 +136,20 @@ describe("demoOfKey", () => {
     expect(demoOfKey("data/nukepug/analytics.json")).toBe("nukepug");
   });
 
+  // A pro's Rounds tab is every player's route through every round of their
+  // games, so it must be exactly as closed as the games: it is one more file
+  // in the demo's folder, and the folder's entry decides.
+  it("gates a game's rounds.json as it gates the game", () => {
+    const key = "data/m0nesy-2/rounds.json";
+    expect(demoOfKey(key)).toBe("m0nesy-2");
+    const index = [{ name: "m0nesy-2", visibility: "pros" }];
+    const entry = index.find((e) => e.name === demoOfKey(key));
+    expect(canOpen(entry, INVITED)).toBe(true);
+    for (const viewer of [SOMEONE, { ...SOMEONE, pros: false }, null]) {
+      expect(canOpen(entry, viewer)).toBe(false);
+    }
+  });
+
   it("is null for anything that is not a file in a demo folder", () => {
     for (const key of ["data/index.json", "data/a/b/c.json", "data//x.json",
       "other/nukepug/movement.json", "data/../movement.json"]) {

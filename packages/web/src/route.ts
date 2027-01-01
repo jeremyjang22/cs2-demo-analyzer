@@ -49,8 +49,14 @@ export type Route =
       t?: number;
     }
   | { view: "pros" }
-  | { view: "pro"; pro: string; map?: string; kind?: KindFilter }
+  | { view: "pro"; pro: string; map?: string; kind?: KindFilter; tab?: ProTab }
   | { view: "compare"; a?: RoundRef; b?: RoundRef; align?: Anchor; t?: number };
+
+/**
+ * A pro page's tab: their games (the default, and every link written before
+ * tabs), or their rounds - every round they played, on the whole map.
+ */
+export type ProTab = "games" | "rounds";
 
 const ANCHORS: readonly Anchor[] = ["start", "plant", "first"];
 const KINDS: readonly KindFilter[] = ["all", "pug", "match"];
@@ -89,6 +95,7 @@ export function routeFrom(search: string): Route {
     if (map) route.map = map;
     const kind = params.get("kind") as KindFilter | null;
     if (kind && KINDS.includes(kind)) route.kind = kind;
+    if (params.get("tab") === "rounds") route.tab = "rounds";
     return route;
   }
 
@@ -181,11 +188,12 @@ export function startersHref(demos: string | string[], opt: StartersOptions = {}
 /** The Pros section: every catalogued pro. */
 export const PROS_HREF = "?view=pros";
 
-/** One pro's page, optionally filtered. */
-export function proHref(pro: string, map?: string, kind?: KindFilter): string {
+/** One pro's page, optionally filtered, on one of its tabs. */
+export function proHref(pro: string, map?: string, kind?: KindFilter, tab?: ProTab): string {
   const params = new URLSearchParams({ view: "pro", pro });
   if (map) params.set("map", map);
   if (kind && kind !== "all") params.set("kind", kind);
+  if (tab === "rounds") params.set("tab", "rounds");
   return `?${params}`;
 }
 

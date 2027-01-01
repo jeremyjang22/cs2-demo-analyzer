@@ -63,7 +63,8 @@ func (p *Publisher) Close() { p.DB.Close() }
 func (p *Publisher) logf(format string, args ...any) { fmt.Fprintf(p.Log, format, args...) }
 
 // Folder is an exported demo on disk: <name>/movement.json, and optionally
-// analytics.json and info.json beside it - what demo-export writes.
+// analytics.json, rounds.json and info.json beside it - what demo-export
+// writes.
 type Folder struct {
 	Dir      string
 	Name     string
@@ -73,6 +74,11 @@ type Folder struct {
 	Demo     Demo // the declaration it will be published with
 	New      bool // not in the catalogue before
 }
+
+// Extras are the files beside movement.json that a publish uploads when they
+// are there: the analytics page, and every player's rounds for a pro's Rounds
+// tab (packages/rounds).
+var Extras = []string{"analytics.json", "rounds.json"}
 
 // ReadFolder reads and measures an exported demo. Nothing is published.
 func ReadFolder(dir string) (*Folder, error) {
@@ -143,10 +149,15 @@ func (p *Publisher) Put(ctx context.Context, dirs []string) ([]*Folder, error) {
 		if err := p.Store.Put(ctx, "data/"+f.Name+"/movement.json", f.Movement, "application/json"); err != nil {
 			return nil, err
 		}
-		// Optional: a demo without it still replays, and its analytics page
-		// says there is nothing published.
-		if b, err := os.ReadFile(filepath.Join(f.Dir, "analytics.json")); err == nil {
-			if err := p.Store.Put(ctx, "data/"+f.Name+"/analytics.json", b, "application/json"); err != nil {
+		// Optional: a demo without them still replays. Its analytics page
+		// says there is nothing published, and a pro's Rounds tab leaves the
+		// game out and says so; both come back with a re-export.
+		for _, extra := range Extras {
+			if b, err := os.ReadFile(filepath.Join(f.Dir, extra)); err == nil {
+				if err := p.Store.Put(ctx, "data/"+f.Name+"/"+extra, b, "application/json"); err != nil {
+					return nil, err
+				}
+			} else if !errors.Is(err, fs.ErrNotExist) {
 				return nil, err
 			}
 		}

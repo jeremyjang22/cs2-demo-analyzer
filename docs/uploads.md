@@ -96,7 +96,7 @@ through the same table, so there is one path to the site, not two.
 |---|---|---|
 | `incoming/<id>` | an upload in flight, as the browser sent it | never |
 | `raw/<sha256>.dem.zst` | every original, zstd-compressed (only ~1.3× smaller: see below) | never |
-| `data/<name>/movement.json`, `analytics.json` | the replay and its analytics | via the Worker, per `index.json` |
+| `data/<name>/movement.json`, `analytics.json`, `rounds.json` | the replay, its analytics, and every player's rounds (a pro's Rounds tab) | via the Worker, per `index.json` |
 | `data/index.json` | the catalogue projection | via the Worker, filtered per viewer |
 | `logs/jobs/<id>-<attempt>.txt` | one processing attempt's full log | never |
 
