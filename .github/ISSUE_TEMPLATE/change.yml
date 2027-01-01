@@ -1,0 +1,35 @@
+name: Problem to fix or change to make
+description: Every change starts here - what is wrong, why it matters, and how we will know it is done.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Write it so someone reading it in six months, without the conversation it came from, knows what was wrong and why it was worth fixing. The PR that fixes it will say `Closes #<this issue>` and explain how.
+
+        This repository is public: leave out Steam ids, email addresses and who has been invited to what.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What happens, where, and how we know - a command, a page, a number, an error. For a choice that is waiting on someone, what has to be decided and the options.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it needs fixing
+      description: Who or what it hurts, and what goes wrong if it is left. If it only matters later, say what it blocks.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: The check that proves it is fixed - something anyone can run or look at. A checklist is fine.
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How (optional)
+      description: The plan, if one is known - files, steps, decisions already made. The PR can change it; say so there.
