@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { demoLabel, demosFor, facets, mapLabel } from "./pros";
+import { demoLabel, demosFor, facets, mapLabel, seesAllPros } from "./pros";
 import type { DemoSummary } from "./payload";
 
 function demo(over: Partial<DemoSummary>): DemoSummary {
@@ -52,5 +52,19 @@ describe("labels", () => {
 
   it("drops the map prefix", () => {
     expect(mapLabel("de_mirage")).toBe("Mirage");
+  });
+});
+
+describe("seesAllPros", () => {
+  const me = { steamid: "76561198000000001", name: "x", avatar: null };
+  it("is the pros.view permission, and nothing else", () => {
+    expect(seesAllPros({ ...me, permissions: ["pros.view"] })).toBe(true);
+    expect(seesAllPros({ ...me, permissions: ["demos.upload"] })).toBe(false);
+    expect(seesAllPros({ ...me, permissions: [] })).toBe(false);
+  });
+  // An API older than the field, or nobody signed in: the samples only.
+  it("is false without the field or an account", () => {
+    expect(seesAllPros(me)).toBe(false);
+    expect(seesAllPros(null)).toBe(false);
   });
 });

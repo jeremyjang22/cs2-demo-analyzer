@@ -137,6 +137,22 @@ func CanSteam(ctx context.Context, q Querier, steamid uint64, p Permission) (boo
 	return s.Has(p), nil
 }
 
+// SteamHolders is every site account that may do p now, as steamid strings,
+// sorted: whom the Worker lets through what p guards (catalog.ViewersKey).
+func SteamHolders(ctx context.Context, q Querier, p Permission) ([]string, error) {
+	rows, err := q.Query(ctx, `
+SELECT DISTINCT m.steamid::text FROM site_members m JOIN roles r ON r.name = m.role
+WHERE $1 = ANY(r.permissions) ORDER BY 1`, string(p))
+	if err != nil {
+		return nil, err
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if out == nil {
+		out = []string{} // [] in the file, not null: nobody, said plainly
+	}
+	return out, err
+}
+
 // Seen records that an admin account used the dashboard. At most once a
 // minute per account, so a page that asks six things at once writes once.
 func Seen(ctx context.Context, q Querier, email string) error {

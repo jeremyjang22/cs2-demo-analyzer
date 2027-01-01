@@ -6,7 +6,7 @@ import {
   applyFilters, NO_FILTERS, proSubject, recordOf, sortDemos, type Filters, type Sort,
 } from "../demoTable";
 import { loadIndex, type DemoSummary } from "../payload";
-import { demoLabel, demosFor, facets, mapLabel, PROS, proBySlug, type KindFilter } from "../pros";
+import { demoLabel, demosFor, facets, mapLabel, PROS, proBySlug, seesAllPros, type KindFilter } from "../pros";
 import { LOGIN_HREF } from "../api";
 import { proHref, PROS_HREF, startersHref } from "../route";
 import { useMe } from "../useMe";
@@ -59,6 +59,21 @@ function SignedIn({ children }: { children: ReactNode }) {
   );
 }
 
+/**
+ * Said to a signed-in account without the pro-viewer role. The Worker has
+ * already left the pros' games out of its index; without this the pages would
+ * look as if a pro had played one game.
+ */
+function Invitation() {
+  const auth = useMe();
+  if (auth.status !== "in" || seesAllPros(auth.me)) return null;
+  return (
+    <p className="signin">
+      You are seeing the sample. The rest of the pros' games are open to invited accounts.
+    </p>
+  );
+}
+
 /** The Pros section: every catalogued pro, and what is published of each. */
 export function ProsIndex() {
   return <SignedIn><ProsList /></SignedIn>;
@@ -74,6 +89,7 @@ function ProsList() {
         <h1 className="home-title">Pros</h1>
         <p className="home-tag">{PROS_TAG}</p>
       </header>
+      <Invitation />
 
       {error && <p className="home-empty">{error}</p>}
       {!error && demos === null && <p className="home-empty muted">Loading…</p>}
@@ -164,6 +180,7 @@ function ProGames({ pro: slug, map: wantMap, kind: wantKind }: ProProps) {
         <h1 className="home-title">{pro.name}</h1>
         {pro.team && <p className="home-tag">{pro.team}</p>}
       </header>
+      <Invitation />
 
       {error && <p className="home-empty">{error}</p>}
       {!error && demos === null && <p className="home-empty muted">Loading…</p>}

@@ -54,8 +54,9 @@ def main():
     parser.add_argument("--date", help="with --kind: when it was played, YYYY-MM-DD")
     parser.add_argument("--title", help="with --kind: a readable name for lists, in place of "
                                          "the folder name")
-    parser.add_argument("--visibility", choices=["public", "link", "private"],
-                        help="who may see it on the site: public (listed for everyone), link "
+    parser.add_argument("--visibility", choices=["public", "pros", "link", "private"],
+                        help="who may see it on the site: public (listed for everyone), pros "
+                             "(accounts with the pro-viewer role), link "
                              "(anyone with the name, listed for the owner), private (owner "
                              "only). Undeclared means private")
     parser.add_argument("--owner", metavar="STEAMID",

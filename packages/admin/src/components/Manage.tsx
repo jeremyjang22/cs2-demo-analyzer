@@ -126,6 +126,7 @@ function DemoForm({ d, onSaved }: { d: DemoRow; onSaved: (text: string, error: b
         <select value={v.visibility} onChange={(e) => set("visibility", e.target.value)}>
           <option value="private">private - the owner only</option>
           <option value="link">link - anyone signed in with the name</option>
+          <option value="pros">pros - accounts with the pro-viewer role</option>
           <option value="public">public - every signed-in account</option>
         </select>
       </label>

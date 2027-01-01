@@ -162,6 +162,20 @@ func TestGrantRevokeAndEscalation(t *testing.T) {
 	if ok, _ := CanSteam(ctx, db, mustID(playerID), UploadDemos); !ok {
 		t.Fatal("the uploader cannot upload")
 	}
+	// The Worker's list of who sees the pros' games: nobody until granted,
+	// then exactly the holder, and never an uploader for being one.
+	if got, err := SteamHolders(ctx, db, ViewPros); err != nil || len(got) != 0 {
+		t.Fatalf("pro viewers before any grant: %v %v", got, err)
+	}
+	if _, err := GrantSite(ctx, db, admin, playerID, "pro-viewer", ""); err != nil {
+		t.Fatalf("an admin makes pro viewers: %v", err)
+	}
+	if got, err := SteamHolders(ctx, db, ViewPros); err != nil || len(got) != 1 || got[0] != playerID {
+		t.Fatalf("pro viewers after the grant: %v %v", got, err)
+	}
+	if _, err := RevokeSite(ctx, db, admin, playerID, "pro-viewer"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := GrantAdmin(ctx, db, admin, guestEmail, "observer", ""); err != nil {
 		t.Fatalf("an admin adds observers: %v", err)
 	}

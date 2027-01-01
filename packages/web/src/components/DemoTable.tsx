@@ -25,7 +25,10 @@ function duration(seconds: number): string {
 const VISIBILITY_HINT = {
   private: "Only you can see this demo",
   link: "Not listed for others, but anyone with the link can open it",
+  pros: "Open only to invited accounts (the pro-viewer role)",
 } as const;
+
+const VISIBILITY_LABEL = { private: "Private", link: "Unlisted", pros: "Invited" } as const;
 
 /**
  * One person's games as a table. The row opens the replay; the page around it
@@ -100,11 +103,12 @@ export default function DemoTable({ demos, subject, sort, onSort, showMap = true
                       <span className={`kind kind-${d.kind}`}>{KIND_LABEL[d.kind]}</span>
                     )}
                     {d.sample && <span className="kind kind-sample">Sample</span>}
-                    {/* Only the owner is ever sent a non-public entry, so this
-                        tells them what others cannot see. */}
+                    {/* A non-public entry is sent only to its owner, or for
+                        "pros" to invited accounts, so this tells them what
+                        other accounts cannot see. */}
                     {d.visibility && d.visibility !== "public" && (
                       <span className="kind kind-private" title={VISIBILITY_HINT[d.visibility]}>
-                        {d.visibility === "private" ? "Private" : "Unlisted"}
+                        {VISIBILITY_LABEL[d.visibility]}
                       </span>
                     )}
                   </span>

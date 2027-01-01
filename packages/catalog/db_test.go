@@ -83,6 +83,19 @@ func TestSaveLoadDeclareRemove(t *testing.T) {
 		!strings.Contains(err.Error(), "demos_sample_is_public") {
 		t.Errorf("private sample: err = %v", err)
 	}
+	// The pros' games: a visibility the database knows since the migration
+	// that added it, and never a sample (a sample is public).
+	pro := d
+	pro.Visibility, pro.Sample = "pros", false
+	if err := Declare(ctx, db, pro); err != nil {
+		t.Fatalf("declare pros: %v", err)
+	}
+	if got, _ := Load(ctx, db, "fixture"); got == nil || got.Demo.Visibility != "pros" {
+		t.Errorf("pros did not survive the database: %+v", got)
+	}
+	if _, err := db.Exec(ctx, `UPDATE demos SET sample = true WHERE name = 'fixture'`); err == nil {
+		t.Error("a pros sample was allowed")
+	}
 	if err := Declare(ctx, db, Demo{Name: "missing", Visibility: "public"}); err == nil {
 		t.Error("declaring a demo not in the catalogue should fail")
 	}

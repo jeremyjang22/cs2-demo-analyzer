@@ -14,11 +14,23 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jeremyjang22/cs2-demo-analyzer/packages/iam"
 	"github.com/jeremyjang22/cs2-demo-analyzer/packages/store"
 )
 
 // IndexKey is where the Worker reads the catalogue.
 const IndexKey = "data/index.json"
+
+// ViewersKey is where the Worker reads who holds the viewing permissions:
+// {"pros.view": ["<steamid>", ...]}, generated from the grants like the index
+// from the rows. Outside data/ on purpose: the Worker serves only data/*, so
+// this list of accounts is never served to anyone.
+//
+// The Worker decides from it on every payload request, without the API (which
+// may be asleep), so it must follow every change to who holds pros.view: any
+// publish rewrites it, and so does each site role change (PublishViewers).
+// Missing, the Worker lets nobody through - the closed way to be wrong.
+const ViewersKey = "access/viewers.json"
 
 // Publisher puts demos on the site: payloads to the bucket, rows to the
 // database, and the index regenerated from the rows.
@@ -183,6 +195,8 @@ func (d Demo) Audience() string {
 		return "public, and shown signed out (sample)"
 	case d.Visibility == "public":
 		return "public: every signed-in account"
+	case d.Visibility == "pros":
+		return "pros: accounts with the pro-viewer role"
 	case d.Owner == "":
 		return d.Visibility + ", NO OWNER: nobody can open it"
 	default:
@@ -204,12 +218,15 @@ func (c Change) Print(w io.Writer) {
 		fmt.Fprintln(w, "  no change to the index")
 	}
 	fmt.Fprintf(w, "  %d demo(s) in the index\n", c.Total)
+	fmt.Fprintf(w, "  %d account(s) may see the pros' demos\n", c.ProViewers)
 }
 
-// Change is what a publish did to the index, by demo name.
+// Change is what a publish did to the index, by demo name, and how many
+// accounts the viewers list lets see the pros' demos.
 type Change struct {
 	Added, Changed, Removed []string
 	Total                   int
+	ProViewers              int
 }
 
 // Publish regenerates data/index.json from the database and writes it to
@@ -273,13 +290,45 @@ func (p *Publisher) publish(ctx context.Context, dryRun bool, unlisting []string
 			"Wrong DATABASE_URL, or the catalogue not imported yet (demo-catalog import); to take a demo off the site, demo-catalog unlist <name>",
 			strings.Join(lost, ", "))
 	}
+	viewers, n, err := Viewers(ctx, tx)
+	if err != nil {
+		return Change{}, err
+	}
+	change.ProViewers = n
 	if dryRun {
 		return change, nil
+	}
+	// Both files are projections of the database, so a write that fails is
+	// put right by publishing again, and the error says so to whoever ran it.
+	if err := p.Store.Put(ctx, ViewersKey, viewers, "application/json"); err != nil {
+		return Change{}, err
 	}
 	if err := p.Store.Put(ctx, IndexKey, index, "application/json"); err != nil {
 		return Change{}, err
 	}
 	return change, tx.Commit(ctx)
+}
+
+// Viewers is the file at ViewersKey, generated from the grants now, and how
+// many accounts it lets see the pros' demos.
+func Viewers(ctx context.Context, q iam.Querier) ([]byte, int, error) {
+	pros, err := iam.SteamHolders(ctx, q, iam.ViewPros)
+	if err != nil {
+		return nil, 0, err
+	}
+	b, err := json.MarshalIndent(map[string][]string{string(iam.ViewPros): pros}, "", "  ")
+	return b, len(pros), err
+}
+
+// PublishViewers rewrites the Worker's list of who sees the pros' demos, and
+// only that: after a site role is granted, revoked or changed, so the change
+// reaches the site at once. It says how many accounts the list holds.
+func (p *Publisher) PublishViewers(ctx context.Context) (int, error) {
+	b, n, err := Viewers(ctx, p.DB)
+	if err != nil {
+		return 0, err
+	}
+	return n, p.Store.Put(ctx, ViewersKey, b, "application/json")
 }
 
 // Diff compares two index files entry by entry, ignoring key order and

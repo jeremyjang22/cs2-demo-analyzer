@@ -62,7 +62,7 @@ func run() error {
 	// What the demo cannot say about itself, written to info.json. The same
 	// fields and rules as `npm run set-info`, which can change them later
 	// without re-exporting.
-	visibility := flag.String("visibility", "", "public | link | private - who may see it on the site; undeclared means private")
+	visibility := flag.String("visibility", "", "public | pros | link | private - who may see it on the site; undeclared means private")
 	owner := flag.String("owner", "", "64-bit steamid of the account that owns it on the site")
 	kind := flag.String("kind", "", "pug | match - declared, never guessed from the file")
 	date := flag.String("date", "", "when it was played, YYYY-MM-DD")
@@ -150,8 +150,8 @@ var (
 // checkInfo applies the rules index-demos enforces, before any parsing, so a
 // typo fails in a second rather than after a minutes-long parse.
 func checkInfo(info map[string]string) error {
-	if v := info["visibility"]; v != "" && v != "public" && v != "link" && v != "private" {
-		return fmt.Errorf("-visibility %q: want public, link or private", v)
+	if v := info["visibility"]; v != "" && v != "public" && v != "pros" && v != "link" && v != "private" {
+		return fmt.Errorf("-visibility %q: want public, pros, link or private", v)
 	}
 	if v := info["owner"]; v != "" && !steamidRe.MatchString(v) {
 		return fmt.Errorf("-owner %q: want a 64-bit steamid (17 digits)", v)

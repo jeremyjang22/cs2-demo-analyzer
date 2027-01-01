@@ -46,6 +46,7 @@ import (
 	"github.com/jeremyjang22/cs2-demo-analyzer/packages/catalog"
 	"github.com/jeremyjang22/cs2-demo-analyzer/packages/envfile"
 	"github.com/jeremyjang22/cs2-demo-analyzer/packages/iam"
+	"github.com/jeremyjang22/cs2-demo-analyzer/packages/store"
 )
 
 const usage = `usage: demo-catalog <command> [flags]
@@ -346,7 +347,7 @@ type declaration struct {
 
 func declFlags(fs *flag.FlagSet) *declaration {
 	return &declaration{
-		visibility: fs.String("visibility", "", "set: public | link | private"),
+		visibility: fs.String("visibility", "", "set: public | pros | link | private"),
 		owner:      fs.String("owner", "", "set: 64-bit steamid of the account it belongs to"),
 		kind:       fs.String("kind", "", "set: pug | match"),
 		date:       fs.String("date", "", "set: when it was played, YYYY-MM-DD"),
@@ -479,8 +480,9 @@ func access(ctx context.Context, cmd string, args []string, note string) error {
 		}
 		if isEmail(args[0]) {
 			fmt.Println("They also need to get past Cloudflare Access: add the address to the dashboard's Access policy if it lists people (docs/admin.md).")
+			return nil
 		}
-		return nil
+		return viewersAfter(ctx, db)
 	case cmd == "revoke" && len(args) == 2:
 		revoke := iam.RevokeSite
 		if isEmail(args[0]) {
@@ -495,7 +497,10 @@ func access(ctx context.Context, cmd string, args []string, note string) error {
 		} else {
 			fmt.Printf("%s was not %s.\n", args[0], args[1])
 		}
-		return nil
+		if isEmail(args[0]) {
+			return nil
+		}
+		return viewersAfter(ctx, db)
 	}
 	return fmt.Errorf("usage: demo-catalog members | roles | grant <email|steamid> <role> [-note \"who\"] | revoke <email|steamid> <role>")
 }
@@ -526,3 +531,24 @@ func interleave(args []string) []string {
 }
 
 func isBool(name string) bool { return name == "dry-run" || name == "apply" }
+
+// viewersAfter rewrites the Worker's list of who sees the pros' demos after a
+// Steam account's roles changed, so the change reaches the site at once. The
+// grant is saved either way; without the bucket keys, or if the write fails,
+// the site goes by the old list until the next publish, and this says so -
+// after a revoke, that is someone still let in.
+func viewersAfter(ctx context.Context, db *pgxpool.Pool) error {
+	st, err := store.FromEnv()
+	if err != nil {
+		return fmt.Errorf("saved, but the site's access list was not rewritten (%v): run demo-catalog publish for this to take effect", err)
+	}
+	b, n, err := catalog.Viewers(ctx, db)
+	if err == nil {
+		err = st.Put(ctx, catalog.ViewersKey, b, "application/json")
+	}
+	if err != nil {
+		return fmt.Errorf("saved, but the site's access list was not rewritten (%v): run demo-catalog publish for this to take effect", err)
+	}
+	fmt.Printf("wrote r2://%s/%s: %d account(s) may see the pros' demos\n", st.Bucket(), catalog.ViewersKey, n)
+	return nil
+}

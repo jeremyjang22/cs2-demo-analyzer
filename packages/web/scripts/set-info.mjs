@@ -28,7 +28,7 @@ import { demoNameOf, infoProblems, KINDS, localDate, validDate, VISIBILITIES } f
 const HELP = `set-info: declare facts about published demos (writes public/data/<demo>/info.json)
 
   npm run set-info -- <demo...> [--date YYYY-MM-DD] [--kind pug|match]
-                               [--visibility public|link|private] [--owner STEAMID]
+                               [--visibility public|pros|link|private] [--owner STEAMID]
                                [--sample | --no-sample] [--title T] [--event E] [--dry-run]
   npm run set-info -- --dates-from <folder|file.dem> [--force] [--dry-run]
 

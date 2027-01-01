@@ -48,11 +48,16 @@ func (f *fakeBucket) Get(_ context.Context, key string) ([]byte, error) {
 	return []byte(v), nil
 }
 
-type fakePublisher struct{ n int }
+type fakePublisher struct{ n, viewers int }
 
 func (f *fakePublisher) Publish(context.Context, ...string) (catalog.Change, error) {
 	f.n++
 	return catalog.Change{}, nil
+}
+
+func (f *fakePublisher) PublishViewers(context.Context) (int, error) {
+	f.viewers++
+	return 0, nil
 }
 
 // Admin accounts are emails; the people using the site are Steam accounts.
@@ -270,7 +275,7 @@ func TestGuard(t *testing.T) {
 }
 
 func TestAccessChanges(t *testing.T) {
-	db, h, _, _ := setup(t)
+	db, h, _, pub := setup(t)
 	ctx := context.Background()
 
 	// A Steam account, for the site.
@@ -327,8 +332,14 @@ func TestAccessChanges(t *testing.T) {
 	if code, _ := call(t, h, owner, "DELETE", "/admin/roles/curator", ""); code != 200 {
 		t.Errorf("delete role: %d", code)
 	}
-	if code, body := call(t, h, owner, "DELETE", "/admin/members/"+friend+"/uploader", ""); code != 200 || body["removed"] != true {
-		t.Errorf("revoke: %d %v", code, body)
+	// The Worker's access list follows every site role change: here a grant,
+	// a role created, changed and deleted, and (below) a revoke.
+	if pub.viewers < 4 {
+		t.Errorf("the access list was rewritten %d times", pub.viewers)
+	}
+	before := pub.viewers
+	if code, body := call(t, h, owner, "DELETE", "/admin/members/"+friend+"/uploader", ""); code != 200 || body["removed"] != true || pub.viewers != before+1 {
+		t.Errorf("revoke: %d %v, access list rewritten %d times", code, body, pub.viewers-before)
 	}
 
 	_, a := call(t, h, observer, "GET", "/admin/access", "")
