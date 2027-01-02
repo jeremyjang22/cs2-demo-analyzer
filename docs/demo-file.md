@@ -161,24 +161,35 @@ The low percentages for buttons and mouse are expected. These look
 **delta-encoded**: a field is sent only when it changes, so `buttons_pb`
 appears when a key goes down or up, not every tick.
 
-**This is inferred, not verified field by field.** The outer wrapper
+**The fields the collector reads are verified; the rest of the table is
+inferred from the shape.** The outer wrapper
 (`CMsgServerUserCmd`: player slot, command number, the tick it executed on)
 decodes cleanly. The payload, however, sits in **field 6 of that wrapper, which
 the protobuf bundled with demoinfocs v5.2.0 does not declare**. The declared
 `data` field is empty in 99.7% of commands. As a result:
 
-- demoinfocs does not surface user commands at all, and **nothing in this
-  project reads them**. The `buttons` column in `ticks.csv.gz` comes from the
-  player pawn's `m_nButtonDownMaskPrev` property instead, which is why it lags
-  position by one tick (trap 2 in `round-collector-schema.md`).
-- The field mapping in the table above matches the shape of `CSGOUserCmdPB`,
-  but Valve can renumber fields between builds. Before building anything on
-  these values, confirm them against a parser that tracks Valve's current
-  protobufs (demoparser2 decodes user commands).
+- demoinfocs does not decode user commands itself. **Since schema 1.7 the
+  collector does** (`collector/usercmd.go`), into the `cmd_` columns of
+  `ticks.csv.gz`: held buttons, movement and mouse. demoinfocs v5.3.0 declares
+  the missing field as `delta_data`; the payload is `CSGOUserCmdPB`, walked by
+  hand because that proto is not compiled to Go there. It is a delta against
+  the slot's previous command, in protobuf wire format plus one addition:
+  wire type 7 means "reset this field to its default". Commands inside a full
+  packet are skipped once a slot has a baseline - they are the live ones,
+  `tv_delay` ahead. Checked against demoparser2 (99.95% of alive rows) and,
+  on nukepug, against the pawn's own mask (98.9%). The separate `buttons`
+  column is still the pawn's `m_nButtonDownMaskPrev`, which FACEIT demos
+  leave at 0.
+- Valve can renumber fields between builds. `usercmd_test.go` pins the
+  layout with bytes taken from demoparser2's tests; after a game update, the
+  check to re-run is `cmd_buttons` against W/A/S/D worked out from movement
+  (92-94% of ground ticks on the six m0NESY demos), which needs no second
+  parser.
 
-This is the largest untapped data in the file. Sub-tick key timing, raw mouse
-deltas and the true button state are exactly what counterstrafe and aim
-analysis would want.
+The true button state and raw mouse deltas are now read. Still untapped:
+sub-tick key timing (`subtick_moves`, each press with its fraction of a tick)
+and the input history, which is what counterstrafe and aim analysis would want
+next.
 
 ## Entity state (`svc_PacketEntities`), where nearly everything we use comes from
 

@@ -8,6 +8,7 @@ require (
 	github.com/klauspost/compress v1.19.2
 	github.com/markus-wa/demoinfocs-golang/v5 v5.3.0
 	github.com/minio/minio-go/v7 v7.4.1
+	google.golang.org/protobuf v1.36.12
 )
 
 require (
@@ -40,6 +41,5 @@ require (
 	golang.org/x/sync v0.23.0 // indirect
 	golang.org/x/sys v0.48.0 // indirect
 	golang.org/x/text v0.42.0 // indirect
-	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/ini.v1 v1.67.3 // indirect
 )

@@ -72,6 +72,11 @@ func distinctiveTick() PlayerTick {
 			HasHelmet: true, HasKit: false, HasBomb: true,
 			Primary: "AK-47", Secondary: "Glock-18", Nades: "fhs",
 		},
+		UserCmd: UserCmd{
+			CmdValid: true, CmdButtons: 0x10201,
+			CmdForward: -1, CmdLeft: 0.5,
+			CmdMouseDX: -12, CmdMouseDY: 7,
+		},
 	}
 }
 
@@ -132,6 +137,12 @@ func TestAppendRowValuesLandInClaimedColumns(t *testing.T) {
 		"secondary":        "Glock-18",
 		"nades":            "fhs",
 		"money":            "3450",
+		"cmd_valid":        "1",
+		"cmd_buttons":      "66049",
+		"cmd_forward":      "-1.00",
+		"cmd_left":         "0.50",
+		"cmd_mouse_dx":     "-12",
+		"cmd_mouse_dy":     "7",
 	}
 	if len(want) != len(header) {
 		t.Fatalf("test covers %d columns, TickColumns has %d - every column must be checked", len(want), len(header))

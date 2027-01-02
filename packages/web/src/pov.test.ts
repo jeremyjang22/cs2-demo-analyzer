@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clipsByRound, radarAt, roundTime, step, videoTime, type ClipList } from "./pov";
+import { clipsByRound, keysAt, keysOf, radarAt, roundTime, step, videoTime, type ClipList, type KeyInstance, type KeysFile } from "./pov";
 import type { Payload } from "./types";
 
 const LIST: ClipList = {
@@ -76,5 +76,30 @@ describe("radarAt", () => {
     const { clouds } = radarAt(p, 3, 1, ["7"], true);
     expect(clouds).toEqual([{ kind: "smoke", side: "CT", x: 5, y: 5, r: 144 }]);
     expect(radarAt(p, 3, 10, ["7"], true).clouds.map((c) => c.kind)).toEqual(["smoke", "molotov"]);
+  });
+});
+
+describe("keys", () => {
+  const k: KeyInstance = {
+    r: 4, id: "7", source: "inferred",
+    spans: { w: [[0, 1], [2, 3]], left: [[0.5, 0.58]], air: [[2.5, 2.8]] },
+  };
+  const file: KeysFile = { version: 1, demo: "d", tick_rate: 64, keys: [k, { ...k, id: "8" }] };
+
+  it("finds their round among the accounts given", () => {
+    expect(keysOf(file, ["x", "7"], 4)).toBe(k);
+    expect(keysOf(file, ["7"], 5)).toBeNull();
+  });
+
+  it("says which keys are down, spans half-open", () => {
+    expect([...keysAt(k, 0.5).down].sort()).toEqual(["left", "w"]);
+    expect(keysAt(k, 1).down.has("w")).toBe(false);
+    expect(keysAt(k, 2.999).down.has("w")).toBe(true);
+    expect(keysAt(k, -1).down.size).toBe(0);
+  });
+
+  it("marks inferred movement in the air unknown, never recorded", () => {
+    expect(keysAt(k, 2.6).unknown).toBe(true);
+    expect(keysAt({ ...k, source: "recorded" }, 2.6).unknown).toBe(false);
   });
 });

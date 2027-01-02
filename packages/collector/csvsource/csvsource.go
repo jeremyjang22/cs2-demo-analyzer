@@ -363,6 +363,16 @@ func (t *tickReader) peek() (collector.PlayerTick, bool, error) {
 			Primary: r.str("primary"), Secondary: r.str("secondary"), Nades: r.str("nades"),
 		},
 	}
+	// The user-command columns arrived in 1.7. A 1.6 folder has none, and
+	// reads as CmdValid false - "no commands seen", not "nothing held".
+	if _, ok := r.cols["cmd_valid"]; ok {
+		t.buf.UserCmd = collector.UserCmd{
+			CmdValid:   r.flag("cmd_valid"),
+			CmdButtons: r.u64("cmd_buttons"),
+			CmdForward: r.f32("cmd_forward"), CmdLeft: r.f32("cmd_left"),
+			CmdMouseDX: r.i32("cmd_mouse_dx"), CmdMouseDY: r.i32("cmd_mouse_dy"),
+		}
+	}
 	if r.err != nil {
 		return collector.PlayerTick{}, false, fmt.Errorf("%s line %d: %w", t.path, t.line, r.err)
 	}

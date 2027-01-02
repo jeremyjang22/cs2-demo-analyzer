@@ -952,6 +952,24 @@ button.an-bar-row:focus-visible { outline: 2px solid var(--ct); outline-offset: 
 .pov-list-ctl .small { font-size: 12px; }
 .pov-list { max-height: calc(100vh - 260px); }
 .pov-list .l2 { font-size: 12px; }
+/* the keys over the video: bottom centre, above the video's own controls */
+.pov-keyboard {
+  position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); pointer-events: none;
+  display: flex; flex-direction: column; align-items: center; gap: 3px;
+  padding: 6px 8px; border-radius: 8px; background: rgba(0, 0, 0, 0.5); font-size: 11px;
+}
+.pov-keyboard .row { display: flex; gap: 3px; }
+.pov-keyboard .row.mouse { margin-top: 3px; }
+.pov-keyboard .k {
+  min-width: 24px; height: 22px; display: grid; place-items: center; padding: 0 5px;
+  border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 4px; color: rgba(255, 255, 255, 0.6);
+}
+.pov-keyboard .k.wide { min-width: 44px; }
+.pov-keyboard .k.on { background: #fff; color: #111; border-color: #fff; font-weight: 600; }
+.pov-keyboard.inferred .k { border-style: dashed; }
+.pov-keyboard.inferred .k.on { background: rgba(255, 255, 255, 0.7); }
+.pov-keyboard .k.unknown { color: rgba(255, 255, 255, 0.35); }
+.pov-keyboard .src { margin-top: 2px; color: rgba(255, 255, 255, 0.7); font-size: 10px; }
 .pro-map-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin-bottom: 8px; }
 .pro-map-head .home-h2 { margin: 0; }
 .pro-map-head .muted { font-size: 12px; }

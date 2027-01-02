@@ -89,6 +89,24 @@ type PlayerTick struct {
 	// position. Subject to the same dead-row caveat as the rest of this
 	// struct - a corpse keeps reporting whatever it last held.
 	Loadout
+
+	// UserCmd is the input the client sent - keys, movement, mouse - decoded
+	// from the demo's user commands. Added in schema 1.7.
+	UserCmd
+}
+
+// HeldButtons is the best record this row has of the keys held, in
+// common.ButtonBitMask bits: the user command's mask when the demo carries
+// user commands, else the pawn's Buttons. The two share an alignment (one
+// tick behind position) and agree on 98.9% of rows where both exist, so a
+// reader can switch between demos that have one or the other without
+// changing anything else. On a FACEIT demo Buttons is always 0 and this is
+// the only source.
+func (t *PlayerTick) HeldButtons() uint64 {
+	if t.CmdValid {
+		return t.CmdButtons
+	}
+	return t.Buttons
 }
 
 // TickColumns is the CSV header for ticks.csv.gz, in AppendRow's emit order.
@@ -103,6 +121,7 @@ func TickColumns() []string {
 		"active_weapon", "place",
 		"has_helmet", "has_kit", "has_bomb", "primary", "secondary", "nades",
 		"money",
+		"cmd_valid", "cmd_buttons", "cmd_forward", "cmd_left", "cmd_mouse_dx", "cmd_mouse_dy",
 	}
 }
 
@@ -132,6 +151,10 @@ func (t *PlayerTick) AppendRow(dst []string) []string {
 		b(t.HasHelmet), b(t.HasKit), b(t.HasBomb),
 		t.Primary, t.Secondary, t.Nades,
 		i32(t.Money),
+		b(t.CmdValid),
+		strconv.FormatUint(t.CmdButtons, 10),
+		f32(t.CmdForward), f32(t.CmdLeft),
+		i32(t.CmdMouseDX), i32(t.CmdMouseDY),
 	)
 }
 

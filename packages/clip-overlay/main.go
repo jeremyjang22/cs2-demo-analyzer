@@ -177,6 +177,12 @@ func loadSamples(path string, clips []analytics.Clip) ([][]Sample, error) {
 			}
 			s := Sample{Tick: tick, Alive: rec[col["is_alive"]] == "1"}
 			s.Buttons, _ = strconv.ParseUint(rec[col["buttons"]], 10, 64)
+			// Schema 1.7's user-command mask, where the demo has one: the
+			// only keys a FACEIT demo carries. Same alignment as buttons
+			// (collector.PlayerTick.HeldButtons).
+			if v, ok := col["cmd_valid"]; ok && rec[v] == "1" {
+				s.Buttons, _ = strconv.ParseUint(rec[col["cmd_buttons"]], 10, 64)
+			}
 			out[i] = append(out[i], s)
 		}
 	}

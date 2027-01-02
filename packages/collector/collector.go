@@ -10,6 +10,7 @@ import (
 	demoinfocs "github.com/markus-wa/demoinfocs-golang/v5/pkg/demoinfocs"
 	"github.com/markus-wa/demoinfocs-golang/v5/pkg/demoinfocs/common"
 	"github.com/markus-wa/demoinfocs-golang/v5/pkg/demoinfocs/events"
+	"github.com/markus-wa/demoinfocs-golang/v5/pkg/demoinfocs/msg"
 )
 
 // Collector translates demoinfocs events into assembler calls and samples
@@ -81,6 +82,11 @@ type Collector struct {
 	// points of one throw can be grouped. Reset at every roundStart.
 	nextProjectile int32
 
+	// cmds decodes every player's input commands as they stream past, for
+	// the UserCmd columns. See UserCmd for why these, not Buttons, are the
+	// keys on a FACEIT demo.
+	cmds *userCmds
+
 	nRounds int
 	nTicks  int64
 	err     error // first sink error; aborts the parse
@@ -107,6 +113,7 @@ func New(p demoinfocs.Parser, sink Sink) *Collector {
 		pendingFire:     make(map[uint64]string, 8),
 		kits:            newKitTracker(),
 		liveProjectiles: make(map[int64]*flightPath, 4),
+		cmds:            newUserCmds(),
 	}
 	c.asm = newAssembler(c.emitRound)
 	c.register()
@@ -274,6 +281,17 @@ func (c *Collector) register() {
 	c.parser.RegisterEventHandler(func(e events.BombDefused) { c.onBombFinished(BombDefused, e.Player) })
 	c.parser.RegisterEventHandler(func(e events.BombExplode) { c.onBombFinished(BombExploded, e.Player) })
 
+	// A full packet's own message is queued ahead of the messages inside it,
+	// and every frame is one or the other, so these two bracket its commands.
+	c.parser.RegisterNetMessageHandler(func(*msg.CDemoFullPacket) { c.cmds.inFull = true })
+	c.parser.RegisterNetMessageHandler(func(*msg.CDemoPacket) { c.cmds.inFull = false })
+	c.parser.RegisterNetMessageHandler(c.cmds.handle)
+	c.parser.RegisterEventHandler(func(e events.PlayerDisconnected) {
+		if e.Player != nil {
+			c.cmds.forget(cmdSlot(e.Player))
+		}
+	})
+
 	c.parser.RegisterEventHandler(func(events.FrameDone) {
 		c.pollTimeout()
 		c.pollInfernos()
@@ -282,6 +300,12 @@ func (c *Collector) register() {
 		c.sampleFrame()
 	})
 }
+
+// cmdSlot is the player slot a user command names: the controller's entity
+// index less one. Checked on a FACEIT demo, where every slot's decoded
+// commands match demoparser2's (which maps through the pawn handle instead)
+// for the same player.
+func cmdSlot(p *common.Player) int32 { return int32(p.EntityID - 1) }
 
 func grenadeKey(e events.GrenadeEvent) utilKey {
 	return utilKey{id: int64(e.GrenadeEntityID)}
@@ -779,6 +803,7 @@ func (c *Collector) sampleFrame() {
 
 		t.Loadout = readLoadout(p)
 		c.trackKit(&t)
+		t.UserCmd = c.cmds.bySlot[cmdSlot(p)]
 
 		c.readPawnProps(p, &t)
 		c.asm.appendTick(t)
