@@ -224,7 +224,7 @@ export default function PovPlayer({ rows, labels, self, request, describe }: Pro
           <span className="muted lbl">Keys</span>
           <div className="seg">
             <button type="button" aria-pressed={overlay.keys} onClick={() => toggle("keys")}
-              title="the keys they held, from the demo: recorded where it has them, else inferred from movement">Show</button>
+              title="the keys they pressed: from the demo when it recorded them, else worked out from their movement">Show</button>
           </div>
           {row && overlay.keys && keysFile?.demo === row.demo && !keys && (
             <span className="muted">no keys for this round: the game was exported before keys were</span>
@@ -272,19 +272,28 @@ export default function PovPlayer({ rows, labels, self, request, describe }: Pro
  * keys are labelled, and inferred ones drawn dashed: an inference must never
  * look like a measurement.
  */
+// The proof of concept's overlay, as approved against the footage (#35):
+// WASD, Walk / Crouch / Jump, and a mouse whose buttons light. Recorded keys
+// carry no caption - they are what the player pressed - and only keys worked
+// out from movement say so. Sized in cqw, so it keeps its place on the
+// picture however large the player is.
 function KeysOverlay({ down, unknown, source }: { down: Set<KeyName>; unknown: boolean; source: "recorded" | "inferred" }) {
-  const k = (n: KeyName, label: string, wide = "") => {
-    const move = n === "w" || n === "a" || n === "s" || n === "d";
-    const cls = `k${wide}${down.has(n) ? " on" : ""}${move && unknown ? " unknown" : ""}`;
-    return <span className={cls}>{move && unknown ? "?" : label}</span>;
-  };
+  const k = (n: KeyName, label: string) => <div className={`k${down.has(n) ? " down" : ""}`}>{label}</div>;
+  const m = (n: KeyName) => `k${down.has(n) ? " down" : ""}`;
   return (
-    <div className={`pov-keyboard ${source}`} aria-label={`keys held (${source})`}>
-      <div className="row">{k("w", "W")}</div>
-      <div className="row">{k("a", "A")}{k("s", "S")}{k("d", "D")}</div>
-      <div className="row">{k("walk", "Shift", " wide")}{k("crouch", "Ctrl", " wide")}{k("jump", "Space", " wide")}</div>
-      <div className="row mouse">{k("left", "LMB", " wide")}{k("right", "RMB", " wide")}</div>
-      <div className="src">{source === "recorded" ? "keys recorded" : "keys inferred from movement"}</div>
+    <div className="pov-keys-overlay" aria-label={source === "inferred" ? "keys worked out from movement" : "keys held"}>
+      <div className={`grid${unknown ? " air" : ""}`}>
+        <div />{k("w", "W")}<div />
+        {k("a", "A")}{k("s", "S")}{k("d", "D")}
+      </div>
+      <div className="mods">{k("walk", "Walk")}{k("crouch", "Crouch")}{k("jump", "Jump")}</div>
+      <svg className="mouse" viewBox="0 0 40 58" aria-label="mouse buttons">
+        <path className="body" d="M2 26 H38 V39 A18 18 0 0 1 2 39 Z" />
+        <path className={m("left")} d="M19 2.1 A18 18 0 0 0 2 20 V24 H19 Z" />
+        <path className={m("right")} d="M21 2.1 A18 18 0 0 1 38 20 V24 H21 Z" />
+        <rect className="wheel" x="18.6" y="7" width="2.8" height="9" rx="1.4" />
+      </svg>
+      {source === "inferred" && <div className="src">keys from movement</div>}
     </div>
   );
 }

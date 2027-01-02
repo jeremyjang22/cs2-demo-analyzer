@@ -953,23 +953,31 @@ button.an-bar-row:focus-visible { outline: 2px solid var(--ct); outline-offset: 
 .pov-list { max-height: calc(100vh - 260px); }
 .pov-list .l2 { font-size: 12px; }
 /* the keys over the video: bottom centre, above the video's own controls */
-.pov-keyboard {
-  position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); pointer-events: none;
-  display: flex; flex-direction: column; align-items: center; gap: 3px;
-  padding: 6px 8px; border-radius: 8px; background: rgba(0, 0, 0, 0.5); font-size: 11px;
+/* The keys, lit while down, above the video's control bar: the proof of
+   concept's (#35), in cqw of the stage so they scale with the picture. */
+.pov-stage { container-type: inline-size; }
+.pov-keys-overlay {
+  position: absolute; left: 50%; bottom: 13%; transform: translateX(-50%); pointer-events: none;
+  display: flex; gap: 1.6cqw; align-items: flex-end; font-size: 1.05cqw;
 }
-.pov-keyboard .row { display: flex; gap: 3px; }
-.pov-keyboard .row.mouse { margin-top: 3px; }
-.pov-keyboard .k {
-  min-width: 24px; height: 22px; display: grid; place-items: center; padding: 0 5px;
-  border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 4px; color: rgba(255, 255, 255, 0.6);
+.pov-keys-overlay .grid { display: grid; grid-template-columns: repeat(3, 3.4cqw); grid-auto-rows: 3.4cqw; gap: 0.35cqw; }
+.pov-keys-overlay .k {
+  display: grid; place-items: center; border-radius: 0.5cqw; background: rgba(15, 15, 15, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.28); color: #cfcfcf; font-weight: 600;
 }
-.pov-keyboard .k.wide { min-width: 44px; }
-.pov-keyboard .k.on { background: #fff; color: #111; border-color: #fff; font-weight: 600; }
-.pov-keyboard.inferred .k { border-style: dashed; }
-.pov-keyboard.inferred .k.on { background: rgba(255, 255, 255, 0.7); }
-.pov-keyboard .k.unknown { color: rgba(255, 255, 255, 0.35); }
-.pov-keyboard .src { margin-top: 2px; color: rgba(255, 255, 255, 0.7); font-size: 10px; }
+.pov-keys-overlay .k.down { background: #efefef; color: #111; border-color: #efefef; }
+.pov-keys-overlay .grid.air .k:not(.down) { opacity: 0.35; }
+.pov-keys-overlay .mods { display: grid; grid-template-columns: repeat(3, 5.2cqw); grid-auto-rows: 2.4cqw; gap: 0.35cqw; }
+/* the mouse: its two buttons light like the keys; the body is outline only */
+.pov-keys-overlay .mouse { width: 4.9cqw; height: 7.15cqw; overflow: visible; }
+.pov-keys-overlay .mouse .body,
+.pov-keys-overlay .mouse .k { fill: rgba(15, 15, 15, 0.6); stroke: rgba(255, 255, 255, 0.28); stroke-width: 1; }
+.pov-keys-overlay .mouse .k.down { fill: #efefef; stroke: #efefef; }
+.pov-keys-overlay .mouse .wheel { fill: rgba(255, 255, 255, 0.35); }
+.pov-keys-overlay .src {
+  position: absolute; left: 0; right: 0; top: 100%; margin-top: 0.4cqw; text-align: center;
+  color: #cfcfcf; font-size: 0.9cqw; text-shadow: 0 0 3px #000; white-space: nowrap;
+}
 .pro-map-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin-bottom: 8px; }
 .pro-map-head .home-h2 { margin: 0; }
 .pro-map-head .muted { font-size: 12px; }
