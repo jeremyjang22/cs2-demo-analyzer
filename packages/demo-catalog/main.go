@@ -9,7 +9,7 @@
 //	demo-catalog set nukepug -event ""        # an empty value clears a field
 //	demo-catalog unlist nukepug               # off the site; files stay in the bucket
 //	demo-catalog publish [-dry-run]           # regenerate the index from the database
-//	demo-catalog clips -list clips.json -videos D:/videos [-dry-run]
+//	demo-catalog clips -list clips.json -videos D:/videos [-dry-run] [-old-recordings]
 //	                                          # re-encode recorded POV clips, publish them
 //	demo-catalog import [-apply]              # once: register what the old index listed
 //	demo-catalog members                      # who holds which role (packages/iam)
@@ -59,7 +59,7 @@ const usage = `usage: demo-catalog <command> [flags]
   unlist <name>...          take demos off the site (their files stay in the bucket)
   publish [-dry-run]        regenerate data/index.json from the database
   import [-apply]           once: register every demo the published index lists
-  clips -list <clips.json> -videos <dir> [-ffmpeg <exe>] [-dry-run]
+  clips -list <clips.json> -videos <dir> [-ffmpeg <exe>] [-dry-run] [-old-recordings]
                             publish recorded POV clips beside their games: each is
                             re-encoded (720p60) and listed in the game's clips.json
   members                   who holds which role
@@ -100,6 +100,7 @@ func run(args []string) error {
 	videos := fs.String("videos", "", "clips: CS Demo Manager's output folder, holding <demo>/<run>/sequence-*.mp4")
 	ffmpeg := fs.String("ffmpeg", envOr("FFMPEG", "ffmpeg"), "clips: the ffmpeg to re-encode with (or set FFMPEG)")
 	cache := fs.String("cache", filepath.Join("..", "out", "_clips"), "clips: where re-encoded clips are kept, so a second run skips them")
+	oldRecordings := fs.Bool("old-recordings", false, "clips: also publish clips not recorded with the current recording profile")
 	decl := declFlags(fs)
 	if err := fs.Parse(interleave(args)); err != nil {
 		return err
@@ -137,7 +138,7 @@ func run(args []string) error {
 	case "import":
 		return importPublished(ctx, p, *apply)
 	case "clips":
-		return clips(ctx, p, clipOptions{list: *clipList, videos: *videos, ffmpeg: *ffmpeg, cache: *cache, dryRun: *dryRun})
+		return clips(ctx, p, clipOptions{list: *clipList, videos: *videos, ffmpeg: *ffmpeg, cache: *cache, dryRun: *dryRun, oldRecordings: *oldRecordings})
 	}
 	return fmt.Errorf("no command %q\n\n%s", cmd, usage)
 }
@@ -557,7 +558,9 @@ func envOr(name, fallback string) string {
 	return fallback
 }
 
-func isBool(name string) bool { return name == "dry-run" || name == "apply" }
+func isBool(name string) bool {
+	return name == "dry-run" || name == "apply" || name == "old-recordings"
+}
 
 // viewersAfter rewrites the Worker's list of who sees the pros' demos after a
 // Steam account's roles changed, so the change reaches the site at once. The

@@ -8,12 +8,14 @@ import (
 	"strings"
 
 	"github.com/jeremyjang22/cs2-demo-analyzer/packages/analytics"
+	"github.com/jeremyjang22/cs2-demo-analyzer/packages/recording"
 )
 
 // csdmConfig is CS Demo Manager's `csdm video --config-file` input
 // (VideoCommandConfig in its src/cli/commands/video-command.ts). Anything left
-// out falls back to the video settings in the CS Demo Manager app, so
-// resolution, framerate, codec and the HLAE/FFmpeg choice live there.
+// out falls back to the video settings in the CS Demo Manager app, so every
+// setting a recording.Profile names is written out here, never left to the
+// app.
 type csdmConfig struct {
 	DemoPath                string         `json:"demoPath"`
 	OutputFolderPath        string         `json:"outputFolderPath,omitempty"`
@@ -57,7 +59,17 @@ type csdmSequence struct {
 	PlayerVoicesEnabled  bool         `json:"playerVoicesEnabled"`
 	RecordAudio          bool         `json:"recordAudio"`
 	DeathNoticesDuration int          `json:"deathNoticesDuration"`
+	// Cfg is console commands, one per line, run before the sequence records.
+	Cfg string `json:"cfg,omitempty"`
 }
+
+// hideVoiceBox hides CS Demo Manager's own voice indicator: its CS2 plugin
+// (from the Dec 2026 builds) draws a "who is talking" box at the left middle
+// of the screen, on by default in csgo/cfg/csdm_settings.json. Voices are
+// muted in the recording (playerVoicesEnabled false), so it only covers the
+// picture. It is the plugin's box, not CS2's: ten CS2 voice and HUD settings,
+// cl_drawhud 0 among them, left it in place.
+const hideVoiceBox = "csdm_voice_indicator 0"
 
 type csdmCamera struct {
 	Tick          int32  `json:"tick"`
@@ -71,17 +83,13 @@ type csdmOptions struct {
 	demoDir  string // where the .dem files are on the recording machine
 	videoDir string // where CS Demo Manager writes; empty for its default
 	reel     bool   // join each demo's clips into one video
-	// recorder is CS Demo Manager's recordingSystem: "CS" for CS2's own
-	// recorder, "HLAE", or empty for the app's setting. As of CS Demo
-	// Manager 3.20.1 with the November 2026 plugin, HLAE crashed CS2 on the
-	// first seek and CS worked.
-	recorder           string
-	fps, width, height int
-	// fullHUD keeps CS2's whole HUD (radar, health, ammo) in the video
-	// instead of only the kill feed.
-	fullHUD bool
-	// ffmpeg is the recording machine's ffmpeg.exe. Set, the job carries
-	// its own encoder settings; empty leaves the app's.
+	// version is the -recording flag; profile is it, resolved. Its
+	// Recorder is "CS", CS2's own: as of CS Demo Manager 3.20.1 with the
+	// November 2026 plugin, HLAE crashed CS2 on the first seek.
+	version int
+	profile recording.Profile
+	// ffmpeg is the recording machine's ffmpeg.exe, which makes the
+	// profile's encode.
 	ffmpeg string
 }
 
@@ -99,6 +107,11 @@ func writeCSDM(clips []analytics.Clip, opt csdmOptions) error {
 		}
 		byDemo[c.Demo] = append(byDemo[c.Demo], c)
 	}
+	p := opt.profile
+	cmds := ""
+	if !p.VoiceBox {
+		cmds = hideVoiceBox
+	}
 	for _, demo := range order {
 		cfg := csdmConfig{
 			DemoPath:                joinWindows(opt.demoDir, demo+".dem"),
@@ -106,17 +119,15 @@ func writeCSDM(clips []analytics.Clip, opt csdmOptions) error {
 			ConcatenateSequences:    opt.reel,
 			CloseGameAfterRecording: true,
 			TrueView:                true,
-			RecordingSystem:         opt.recorder,
-			Framerate:               opt.fps,
-			Width:                   opt.width,
-			Height:                  opt.height,
-		}
-		if opt.ffmpeg != "" {
-			cfg.FfmpegSettings = &csdmFfmpeg{
+			RecordingSystem:         p.Recorder,
+			Framerate:               p.FPS,
+			Width:                   p.Width,
+			Height:                  p.Height,
+			FfmpegSettings: &csdmFfmpeg{
 				CustomLocationEnabled: true, CustomExecutableLocation: opt.ffmpeg,
-				AudioBitrate: 256, ConstantRateFactor: 18,
-				VideoCodec: "libx264", AudioCodec: "aac", VideoContainer: "mp4",
-			}
+				AudioBitrate: 256, ConstantRateFactor: p.CRF,
+				VideoCodec: p.Codec, AudioCodec: "aac", VideoContainer: "mp4",
+			},
 		}
 		if opt.videoDir != "" {
 			cfg.OutputFolderPath = joinWindows(opt.videoDir, demo)
@@ -124,10 +135,11 @@ func writeCSDM(clips []analytics.Clip, opt csdmOptions) error {
 		for _, c := range byDemo[demo] {
 			cfg.Sequences = append(cfg.Sequences, csdmSequence{
 				Number: c.Sequence, StartTick: c.StartTick, EndTick: c.EndTick,
-				ShowAssists: true, ShowOnlyDeathNotices: !opt.fullHUD,
+				ShowAssists: true, ShowOnlyDeathNotices: !p.FullHUD,
 				PlayersOptions: []struct{}{}, Cameras: []struct{}{},
 				PlayerCameras: cameras(c),
 				RecordAudio:   true, DeathNoticesDuration: 5,
+				Cfg: cmds,
 			})
 		}
 		raw, err := json.MarshalIndent(cfg, "", "  ")

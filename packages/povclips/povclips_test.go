@@ -1,6 +1,7 @@
 package povclips
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -85,5 +86,45 @@ func TestEncodeArgsStreamFromTheStart(t *testing.T) {
 	}
 	if args[len(args)-1] != "out.mp4" {
 		t.Errorf("the output goes last: %v", args)
+	}
+}
+
+// A clip list's profile survives the trip to clips.json, and only a clip
+// recorded with the current profile is fresh: an older one and one that
+// never said (a list written before clips carried it) are both stale.
+func TestRecordingProfileRoundTripsAndStaleIsNotCurrent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "clips.json")
+	list := `{"version":1,"clips":[
+		{"demo":"d","round":1,"kinds":["pov"],"steamid":"7","start_tick":1,"end_tick":2,"recording":2},
+		{"demo":"d","round":2,"kinds":["pov"],"steamid":"7","start_tick":3,"end_tick":4,"recording":1},
+		{"demo":"d","round":3,"kinds":["pov"],"steamid":"7","start_tick":5,"end_tick":6}]}`
+	if err := os.WriteFile(path, []byte(list), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	clips, err := ReadClipList(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := []int{clips[0].Recording, clips[1].Recording, clips[2].Recording}; !slices.Equal(got, []int{2, 1, 0}) {
+		t.Fatalf("read recordings %v, want [2 1 0]", got)
+	}
+	var stale []int32
+	for _, c := range Stale(clips) {
+		stale = append(stale, c.Round)
+	}
+	if !slices.Equal(stale, []int32{2, 3}) {
+		t.Errorf("stale rounds %v, want [2 3]: profile 1 and no profile", stale)
+	}
+
+	raw, err := json.Marshal(Merge(List{}, []Clip{{SteamID: "7", Round: 1, Recording: 2}, {SteamID: "7", Round: 3}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back List
+	if err := json.Unmarshal(raw, &back); err != nil {
+		t.Fatal(err)
+	}
+	if back.Version != 1 || back.Clips[0].Recording != 2 || back.Clips[1].Recording != 0 {
+		t.Errorf("clips.json = %s, want version 1 with recording 2 on round 1 and none on round 3", raw)
 	}
 }

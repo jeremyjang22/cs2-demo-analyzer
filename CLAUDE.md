@@ -60,6 +60,7 @@ notebook.
 | `packages/demo-analytics/` | Go. Command-line wrapper around analytics. |
 | `packages/clip-list/` | Go. Picks moments worth recording (openings, multikills, clutches) and writes them as clip lists for the recording laptop. See `docs/clip-capture.md`. |
 | `packages/keys/` | Go. Builds `keys.json`, as a sink: the keys each player held each round (WASD, walk, crouch, jump, both mouse buttons) as spans, for the POV view's keys overlay. **Recorded** from the user commands (schema 1.7) where the demo has them, else **inferred** from movement, and labelled so. Loaded only when a round plays. |
+| `packages/recording/` | Go. How a POV clip is recorded, as numbered profiles (HUD, voice box, size, encode). `clip-list` writes jobs from one and stamps each clip with it; `demo-catalog clips` refuses any but the current one. |
 | `packages/povclips/` | Go. A game's recorded rounds on the site: finds each round clip among the recordings, re-encodes it to 720p, and keeps the game's `clips.json`. `demo-catalog clips` runs it; a pro's Rounds tab plays them (`web/src/pov.ts`). |
 | `packages/clip-overlay/` | Go. Draws the player's keys and mouse buttons over recorded clips (ASS script, burnt in with FFmpeg). |
 | `packages/api/` | Go. Small HTTP server: Steam login, uploads into the processing queue (`internal/uploads`), the admin dashboard's endpoints (`internal/admin`, behind a Cloudflare Access check in `internal/cfaccess`), and the site's own telemetry (`internal/telemetry`). Talks to Postgres and R2. |
@@ -116,7 +117,8 @@ go run ./demo-catalog grant you@example.com owner  # the FIRST dashboard owner; 
 go run ./demo-catalog members                   # admin accounts, then Steam accounts
 go run ./demo-catalog clips -list D:/clips/pov/clips.json -videos D:/videos/pov -ffmpeg <ffmpeg.exe>
                                  # ^ publish the recorded round clips of catalogued
-                                 #   games: 720p, beside the game, plus its clips.json
+                                 #   games: 720p, beside the game, plus its clips.json;
+                                 #   refuses clips not on the current recording profile
 CATALOG_DATA=web/public/data go test ./catalog   # Go index == index-demos' on your demos
 TEST_DATABASE_URL=<throwaway, migrated> go test ./catalog   # the SQL
 

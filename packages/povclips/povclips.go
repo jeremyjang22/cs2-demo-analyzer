@@ -24,6 +24,7 @@ import (
 	"strconv"
 
 	"github.com/jeremyjang22/cs2-demo-analyzer/packages/analytics"
+	"github.com/jeremyjang22/cs2-demo-analyzer/packages/recording"
 )
 
 // Version is clips.json's format.
@@ -48,18 +49,35 @@ type Clip struct {
 	StartTick int32  `json:"start_tick"`
 	EndTick   int32  `json:"end_tick"`
 	Bytes     int64  `json:"bytes"`
+	// Recording is the recording.Profile version the clip was recorded
+	// with, from its clip list; absent (0) in a list published before clips
+	// carried one, which reads as unknown, never as current (#37). Optional
+	// rather than a Version bump: the page refuses a clips.json newer than
+	// it knows, and this adds nothing it needs to read.
+	Recording int `json:"recording,omitempty"`
 }
 
 // Kinds are the clip-list kinds that are a player's round seen from their own
 // view, from freeze end: "round" (to round end) and "pov" (to their death or
-// round end; clip-list's -pov on the moments-design branch). Clips of a
-// moment alone - an opening, a clutch - are not rounds and are not published
-// here.
-var Kinds = []string{"pov", analytics.ClipRound}
+// round end). Clips of a moment alone - an opening, a clutch - are not rounds
+// and are not published here.
+var Kinds = []string{analytics.ClipPOV, analytics.ClipRound}
 
 // IsRound is whether a listed clip is a whole round of a player's.
 func IsRound(c analytics.Clip) bool {
 	return slices.ContainsFunc(c.Kinds, func(k string) bool { return slices.Contains(Kinds, k) })
+}
+
+// Stale is every clip not recorded with the current recording profile, an
+// unknown one included: what a publish refuses unless told otherwise.
+func Stale(clips []analytics.Clip) []analytics.Clip {
+	var out []analytics.Clip
+	for _, c := range clips {
+		if c.Recording != recording.Current {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // File is where a clip goes inside its game's folder.

@@ -69,3 +69,29 @@ func TestClipsRoundKindAndNoMerge(t *testing.T) {
 		}
 	}
 }
+
+// A POV clip runs from freeze end to the player's death plus After, or to
+// round end when they live, and carries their kills and their death.
+func TestClipsPOVCutsAtDeath(t *testing.T) {
+	const me = steamID64Base + 7
+	died := round(1, ctSide, []uint64{me, 2}, []uint64{11}, []uint64{11},
+		kill(300, me, tSide, 99, ctSide),
+		kill(400, 11, ctSide, me, tSide), kill(450, 11, ctSide, 2, tSide))
+	died.Meta.EndTick, died.Meta.OfficialEndTick = 900, 1000
+	lived := round(2, tSide, []uint64{me}, []uint64{11}, []uint64{me}, kill(2500, me, tSide, 11, ctSide))
+	lived.Meta.FreezeEndTick, lived.Meta.EndTick, lived.Meta.OfficialEndTick = 2000, 2800, 2900
+	m := &Match{Name: "d", TickRate: 64, Rounds: []Round{died, lived}, Names: map[uint64]string{11: "rival"}}
+
+	got := Clips(m, ClipOptions{Kinds: []string{ClipPOV}, Players: map[uint64]bool{me: true}, Before: 3, After: 2})
+	if len(got) != 2 {
+		t.Fatalf("got %d clips, want one per round: %+v", len(got), got)
+	}
+	if c := got[0]; c.StartTick != 10 || c.EndTick != 400+128 || c.Label != "died at 0:06 to rival (AK-47)" ||
+		!slices.Equal(c.EventTicks, []int32{300, 400}) {
+		t.Errorf("round 1 = %+v, want 10..528, died at 0:06, events [300 400]", c)
+	}
+	if c := got[1]; c.StartTick != 2000 || c.EndTick != 2900 || c.Label != "survived" ||
+		!slices.Equal(c.EventTicks, []int32{2500}) {
+		t.Errorf("round 2 = %+v, want 2000..2900 (capped at the official end), survived, events [2500]", c)
+	}
+}
