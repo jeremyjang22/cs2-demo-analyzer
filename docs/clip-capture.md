@@ -50,7 +50,7 @@ go run ./clip-list -player 76561198000000001 -kinds opening,multikill,clutch,rou
 | Flag | Default | Meaning |
 |---|---|---|
 | `-player` | everyone | comma list of steamid64s or in-game names, resolved like `demo-analytics -team` |
-| `-kinds` | `opening,multikill,clutch` | any of `opening`, `multikill`, `clutch`, `round` |
+| `-kinds` | `opening,multikill,clutch` | any of `opening`, `multikill`, `clutch`, `round`, `pov` |
 | `-min-multi` | 3 | kills in one round that count as a multikill |
 | `-all-clutches` | off | also record clutches that were lost |
 | `-before` / `-after` | 3 / 2 | seconds of lead-in and tail around each moment |
@@ -60,10 +60,23 @@ go run ./clip-list -player 76561198000000001 -kinds opening,multikill,clutch,rou
 | `-video-dir` | CSDM setting | where the laptop writes videos, one folder per demo |
 | `-reel` | off | join each demo's clips into a single video |
 | `-from-round-start` | off | start every clip at freeze end instead of `-before` seconds ahead; a player's clips in one round then merge into one |
-| `-hud` | off | keep CS2's full HUD, radar included; by default only the kill feed shows |
-| `-ffmpeg` | none | ffmpeg.exe on the laptop; each job then encodes x264 CRF 18 mp4 itself |
-| `-recorder` | `CS` | CS Demo Manager's recording system: `CS` (CS2's own recorder) or `HLAE`; empty uses the app's setting |
-| `-fps` / `-width` / `-height` | 60 / 1920 / 1080 | video size; 0 uses the app's setting |
+| `-recording` | current (2) | the recording profile the jobs use; see below |
+| `-ffmpeg` | none | ffmpeg.exe on the laptop, **required with `-csdm`**: it makes the profile's encode |
+
+**Recording profiles** (`packages/recording`). How a clip is recorded is one
+numbered profile, never separate flags, and every clip in the list carries
+its profile's number into the published `clips.json`. `demo-catalog clips`
+refuses a clip whose profile is not the current one, so a set recorded the
+old way cannot reach the site unnoticed (#37):
+
+| Profile | HUD | CS Demo Manager's voice box | Video |
+|---|---|---|---|
+| 1 (Dec 29) | kill feed only | on | 1920x1080, 60 fps, x264 CRF 18, CS2's recorder |
+| **2** (current, Dec 31 on) | CS2's full HUD, radar included | off (`csdm_voice_indicator 0`) | the same |
+
+Changing how clips are recorded is a new profile, never an edit to one:
+clips already recorded keep their number and read as out of date.
+`-recording 1` exists only to match clips already recorded that way.
 
 What each kind covers:
 
@@ -72,6 +85,9 @@ What each kind covers:
 - **clutch**: from the moment the player is last alive to the end of the
   round, so a defuse or a hide is in it. Won clutches only unless `-all-clutches`.
 - **round**: freeze end to round end, for every round the player played.
+- **pov**: freeze end until the player dies (plus `-after`), or to round end
+  if they live: the round as their POV shows it, one per round. What the
+  site's POV view plays.
 
 Every clip stays inside its own round. `clips.json` carries an `id`, a
 `label` ("1v2 clutch, 2 kill(s), won"), the event ticks, and `sequence`, the
@@ -154,6 +170,11 @@ found clip is re-encoded to 720p60 (about 23 MB a minute, cached in
 `out/_clips`, so a second run only uploads) and put beside the game in R2,
 and the game's `clips.json` is merged and put last. A round recorded twice
 uses the newest recording. `-env` picks the environment, as for `put`.
+
+It says which recording profile each game's clips carry, and refuses, before
+anything is encoded or uploaded, if any is not the current one - an older
+profile, or none (a list written before clips carried one, or without
+`-csdm`). `-old-recordings` publishes them anyway, on purpose.
 
 Over the video the page draws the keys the player held, from the game's
 `keys.json` (written by every export since #32): recorded where the demo

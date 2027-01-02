@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/jeremyjang22/cs2-demo-analyzer/packages/analytics"
+	"github.com/jeremyjang22/cs2-demo-analyzer/packages/recording"
 )
 
 func main() {
@@ -50,15 +51,10 @@ func run() error {
 	flag.StringVar(&cs.videoDir, "video-dir", "", "with -csdm: where the recording machine writes videos, one "+
 		"folder per demo; empty uses CS Demo Manager's setting")
 	flag.BoolVar(&cs.reel, "reel", false, "with -csdm: join each demo's clips into one video")
-	flag.StringVar(&cs.recorder, "recorder", "CS", `with -csdm: CS Demo Manager's recording system, "CS" (CS2's own) `+
-		`or "HLAE"; empty uses the app's setting`)
-	flag.BoolVar(&cs.fullHUD, "hud", false, "with -csdm: keep CS2's full HUD, radar included; by default "+
-		"only the kill feed shows")
-	flag.StringVar(&cs.ffmpeg, "ffmpeg", "", "with -csdm: ffmpeg.exe on the recording machine; set, each job "+
-		"encodes x264 CRF 18 mp4 instead of using the app's FFmpeg settings")
-	flag.IntVar(&cs.fps, "fps", 60, "with -csdm: video framerate; 0 uses the app's setting")
-	flag.IntVar(&cs.width, "width", 1920, "with -csdm: video width; 0 uses the app's setting")
-	flag.IntVar(&cs.height, "height", 1080, "with -csdm: video height; 0 uses the app's setting")
+	flag.IntVar(&cs.version, "recording", recording.Current, "with -csdm: the recording profile the jobs use "+
+		"(HUD, voice box, size, encode; see packages/recording); an older one only to match clips already recorded")
+	flag.StringVar(&cs.ffmpeg, "ffmpeg", "", "with -csdm, required: ffmpeg.exe on the recording machine, which "+
+		"makes the profile's encode")
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(),
 			"usage: clip-list [flags] <input>...\n\n"+
@@ -126,6 +122,29 @@ func run() error {
 	for _, m := range matches {
 		clips = append(clips, analytics.Clips(m, opt)...)
 	}
+	// The list says how its clips will be recorded only when it comes with
+	// the jobs that record them: the profile is what those jobs hold.
+	if cs.dir != "" {
+		p, ok := recording.Get(cs.version)
+		if !ok {
+			return fmt.Errorf("no recording profile %d; the profiles are 1 to %d", cs.version, recording.Current)
+		}
+		// Without it the job falls back to the app's FFmpeg settings, and
+		// the clips would not be what the profile says.
+		if cs.ffmpeg == "" {
+			return fmt.Errorf("-csdm needs -ffmpeg: the recording profile's encode is made by it")
+		}
+		if p.Version != recording.Current {
+			fmt.Fprintf(os.Stderr, "warning: %s\n", recording.Describe(p.Version))
+		}
+		cs.profile = p
+		for i := range clips {
+			clips[i].Recording = p.Version
+		}
+		if err := writeCSDM(clips, cs); err != nil {
+			return err
+		}
+	}
 	raw, err := json.MarshalIndent(analytics.NewClipList(clips), "", "  ")
 	if err != nil {
 		return err
@@ -139,19 +158,13 @@ func run() error {
 		return err
 	}
 
-	if cs.dir != "" {
-		if err := writeCSDM(clips, cs); err != nil {
-			return err
-		}
-	}
-
 	var secs float64
 	for _, c := range clips {
 		secs += float64(c.EndTick-c.StartTick) / c.TickRate
 	}
 	fmt.Printf("%d clip(s) from %d demo(s), %.0fs of footage -> %s\n", len(clips), len(matches), secs, *out)
 	if cs.dir != "" {
-		fmt.Printf("CS Demo Manager configs -> %s\n", cs.dir)
+		fmt.Printf("CS Demo Manager configs -> %s (%s)\n", cs.dir, recording.Describe(cs.profile.Version))
 	}
 	return nil
 }

@@ -7,16 +7,21 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/jeremyjang22/cs2-demo-analyzer/packages/analytics"
 	"github.com/jeremyjang22/cs2-demo-analyzer/packages/catalog"
 	"github.com/jeremyjang22/cs2-demo-analyzer/packages/povclips"
+	"github.com/jeremyjang22/cs2-demo-analyzer/packages/recording"
 	"github.com/jeremyjang22/cs2-demo-analyzer/packages/store"
 )
 
 type clipOptions struct {
 	list, videos, ffmpeg, cache string
 	dryRun                      bool
+	// oldRecordings publishes clips recorded with an out-of-date or unknown
+	// recording profile, which is otherwise refused (#37).
+	oldRecordings bool
 }
 
 // clips publishes the POV clips of a clip list that have been recorded: every
@@ -69,7 +74,26 @@ func clips(ctx context.Context, p *catalog.Publisher, o clipOptions) error {
 		for _, c := range missing {
 			fmt.Printf("  round %d of %s: no recording in %s\n", c.Round, c.PlayerName, filepath.Join(o.videos, demo))
 		}
+		for _, line := range profiles(byDemo[demo]) {
+			fmt.Println("  " + line)
+		}
 		jobs = append(jobs, job{demo, found})
+	}
+	// A clip recorded with other settings looks like a good one everywhere
+	// after the recording, so this is the last place it can be stopped: the
+	// Mirage POV recorded before the settings were corrected reached
+	// production this way.
+	var stale []analytics.Clip
+	for _, demo := range demos {
+		stale = append(stale, povclips.Stale(byDemo[demo])...)
+	}
+	if len(stale) > 0 && !o.oldRecordings {
+		if o.dryRun {
+			fmt.Printf("a publish would refuse: %d clip(s) not recorded with the current recording profile (%d)\n", len(stale), recording.Current)
+		} else {
+			return fmt.Errorf("%d clip(s) not recorded with the current recording profile (%d), so nothing was published: "+
+				"record them again with clip-list's default -recording, or pass -old-recordings to publish them as they are", len(stale), recording.Current)
+		}
 	}
 	if o.dryRun {
 		fmt.Println("dry run: nothing encoded or published")
@@ -107,6 +131,7 @@ func clips(ctx context.Context, p *catalog.Publisher, o clipOptions) error {
 			add = append(add, povclips.Clip{
 				SteamID: c.SteamID, Round: c.Round, File: file,
 				StartTick: c.StartTick, EndTick: c.EndTick, Bytes: st.Size(),
+				Recording: c.Recording,
 			})
 		}
 		list := povclips.List{Demo: j.demo, TickRate: j.found[0].Clip.TickRate}
@@ -130,4 +155,22 @@ func clips(ctx context.Context, p *catalog.Publisher, o clipOptions) error {
 		fmt.Printf("  %d clips, %.0f MB; %s lists %d\n", len(add), float64(total)/(1<<20), povclips.ListKey(j.demo), len(list.Clips))
 	}
 	return nil
+}
+
+// profiles says how many of a game's clips were recorded with each profile.
+func profiles(clips []analytics.Clip) []string {
+	n := map[int]int{}
+	var order []int
+	for _, c := range clips {
+		if n[c.Recording] == 0 {
+			order = append(order, c.Recording)
+		}
+		n[c.Recording]++
+	}
+	slices.Sort(order)
+	out := make([]string, 0, len(order))
+	for _, v := range order {
+		out = append(out, fmt.Sprintf("%d clip(s): %s", n[v], recording.Describe(v)))
+	}
+	return out
 }
