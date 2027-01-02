@@ -17,7 +17,7 @@ smaller readable one, in stages, and each stage writes its result to disk.**
 data/foo.dem            670 MB   the recording CS2 made
    │  demo-export (Go) ──── -csv ───►  out/foo/   19 MB  11 CSVs + manifest.json
    ▼                                   (round-collector writes the same folder)
-public/data/foo/         1.8 MB  movement.json + analytics.json + rounds.json, 4 samples/second
+public/data/foo/         2.3 MB  movement.json, analytics.json, rounds.json, keys.json
    │  fetched by the browser
    ▼
 packages/web                     the page that draws it
@@ -47,7 +47,7 @@ notebook.
 |---|---|
 | `packages/collector/` | Go. Reads a `.dem` and hands each round to a sink. The parsing core. `csvsink` writes the CSV folder; `csvsource` reads one back as the same rounds. |
 | `packages/payload/` | Go. Builds `movement.json` from rounds, as a sink — from a `.dem` or a CSV folder alike. |
-| `packages/export/` | Go. The build itself: a demo (or a CSV folder) to `movement.json` + `analytics.json` + `rounds.json`. What both commands below run. |
+| `packages/export/` | Go. The build itself: a demo (or a CSV folder) to `movement.json` + `analytics.json` + `rounds.json` + `keys.json`. What both commands below run. |
 | `packages/rounds/` | Go. Builds `rounds.json`, as a sink: every player's every round, labelled (side, spawn, buys, opening duel, kills, death) with its route at 4 Hz. What a pro's Rounds tab reads, one file a game, combined in the browser (`web/src/rounds.ts`). |
 | `packages/demo-export/` | Go. A demo to the web app in one step from a terminal: the build, `info.json`, optionally published. |
 | `packages/worker/`, `packages/demo-worker/` | Go. Processes uploads: claims jobs from the queue, builds each in a child process, publishes it. On the owner's PC at login. See `docs/demo-worker.md`. |
@@ -59,6 +59,7 @@ notebook.
 | `packages/analytics/` | Go. Match statistics from one demo or many: weapon kills, opening kills, clutches, X-vs-Y conversion. |
 | `packages/demo-analytics/` | Go. Command-line wrapper around analytics. |
 | `packages/clip-list/` | Go. Picks moments worth recording (openings, multikills, clutches) and writes them as clip lists for the recording laptop. See `docs/clip-capture.md`. |
+| `packages/keys/` | Go. Builds `keys.json`, as a sink: the keys each player held each round (WASD, walk, crouch, jump, both mouse buttons) as spans, for the POV view's keys overlay. **Recorded** from the user commands (schema 1.7) where the demo has them, else **inferred** from movement, and labelled so. Loaded only when a round plays. |
 | `packages/povclips/` | Go. A game's recorded rounds on the site: finds each round clip among the recordings, re-encodes it to 720p, and keeps the game's `clips.json`. `demo-catalog clips` runs it; a pro's Rounds tab plays them (`web/src/pov.ts`). |
 | `packages/clip-overlay/` | Go. Draws the player's keys and mouse buttons over recorded clips (ASS script, burnt in with FFmpeg). |
 | `packages/api/` | Go. Small HTTP server: Steam login, uploads into the processing queue (`internal/uploads`), the admin dashboard's endpoints (`internal/admin`, behind a Cloudflare Access check in `internal/cfaccess`), and the site's own telemetry (`internal/telemetry`). Talks to Postgres and R2. |
@@ -386,7 +387,7 @@ statistic, compare it to a number you already know.
 - **Comments explain why, not what.** The code says what it does. Comments
   exist for the decision behind it, especially where the obvious approach was
   tried and failed. Most comments here name a specific failure.
-- **Schema changes are additive.** Currently `1.6`, recorded in every
+- **Schema changes are additive.** Currently `1.7`, recorded in every
   `manifest.json`. Appending a column bumps the minor and old readers keep
   working; changing what an existing column means is a major bump. If a change alters the *meaning* of an
   existing value rather than adding a new one, say so loudly in the docs.

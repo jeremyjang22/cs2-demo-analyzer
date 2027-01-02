@@ -155,6 +155,12 @@ found clip is re-encoded to 720p60 (about 23 MB a minute, cached in
 and the game's `clips.json` is merged and put last. A round recorded twice
 uses the newest recording. `-env` picks the environment, as for `put`.
 
+Over the video the page draws the keys the player held, from the game's
+`keys.json` (written by every export since #32): recorded where the demo
+has them - every FACEIT demo, from its user commands - else inferred from
+movement and labelled as such, drawn dashed. It is the same record
+`clip-overlay` burns in, so a clip published here does not need it.
+
 The clips follow the game's visibility: the Worker gates every file in a
 game's folder by the game's index entry. The page places a clip in its round
 by the round's `freeze_end` in `rounds.json`, so a game exported before that

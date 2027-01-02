@@ -76,9 +76,9 @@ type Folder struct {
 }
 
 // Extras are the files beside movement.json that a publish uploads when they
-// are there: the analytics page, and every player's rounds for a pro's Rounds
-// tab (packages/rounds).
-var Extras = []string{"analytics.json", "rounds.json"}
+// are there: the analytics page, every player's rounds for a pro's Rounds
+// tab (packages/rounds), and the keys they held (packages/keys).
+var Extras = []string{"analytics.json", "rounds.json", "keys.json"}
 
 // ReadFolder reads and measures an exported demo. Nothing is published.
 func ReadFolder(dir string) (*Folder, error) {

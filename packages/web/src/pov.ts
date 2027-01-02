@@ -147,3 +147,64 @@ export function radarAt(p: Payload, round: number, sec: number, self: readonly s
   }
   return { dots, clouds };
 }
+
+// ---- the keys over the video (packages/keys) ----
+
+export const KEYS_VERSION = 1;
+
+/** The keys, in the order the overlay lays them out. */
+export const KEY_NAMES = ["w", "a", "s", "d", "walk", "crouch", "jump", "left", "right"] as const;
+export type KeyName = (typeof KEY_NAMES)[number];
+
+export interface KeyInstance {
+  r: number;
+  id: string;
+  /** "recorded": the demo's own record of the keys. "inferred": worked out from movement. */
+  source: "recorded" | "inferred";
+  /** Each key's [down, up] spans, seconds from freeze end. "air" marks inferred time the movement says nothing. */
+  spans: Partial<Record<KeyName | "air", [number, number][]>>;
+}
+
+export interface KeysFile {
+  version: number;
+  demo: string;
+  tick_rate: number;
+  keys: KeyInstance[];
+}
+
+/** A game's keys.json, or null when it has none (exported before keys existed). */
+export async function loadKeys(demo: string): Promise<KeysFile | null> {
+  const res = await fetch(`data/${encodeURIComponent(demo)}/keys.json`);
+  if (res.status === 404 || res.status === 403) return null;
+  if (!res.ok) throw new Error(`keys of ${demo}: HTTP ${res.status}`);
+  if (!(res.headers.get("content-type") ?? "").includes("json")) return null; // the dev server's app page
+  const doc = (await res.json()) as Partial<KeysFile>;
+  if (!doc || !Array.isArray(doc.keys) || typeof doc.version !== "number" || doc.version > KEYS_VERSION) return null;
+  return doc as KeysFile;
+}
+
+/** One of their accounts' keys in a round, or null. */
+export function keysOf(file: KeysFile, ids: readonly string[], round: number): KeyInstance | null {
+  return file.keys.find((k) => k.r === round && ids.includes(k.id)) ?? null;
+}
+
+/** Whether a moment falls in one of a key's spans (sorted, apart). Binary search: this runs every frame. */
+function inSpans(spans: [number, number][] | undefined, sec: number): boolean {
+  if (!spans) return false;
+  let lo = 0, hi = spans.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const [a, b] = spans[mid];
+    if (sec < a) hi = mid - 1;
+    else if (sec >= b) lo = mid + 1;
+    else return true;
+  }
+  return false;
+}
+
+/** The keys down at a moment, and whether W/A/S/D are unknown then (inferred keys, in the air). */
+export function keysAt(k: KeyInstance, sec: number): { down: Set<KeyName>; unknown: boolean } {
+  const down = new Set<KeyName>();
+  for (const n of KEY_NAMES) if (inSpans(k.spans[n], sec)) down.add(n);
+  return { down, unknown: k.source === "inferred" && inSpans(k.spans.air, sec) };
+}

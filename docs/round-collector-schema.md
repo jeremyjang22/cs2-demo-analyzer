@@ -101,6 +101,10 @@ key.
 | `secondary` | string | pistol slot |
 | `nades` | string | one sorted character per grenade carried — see below |
 | `money` | int | cash in hand, live — moves on a buy, a kill reward, the payout |
+| `cmd_valid` | 0/1 | whether this player's user commands have been seen. 0 means the `cmd_` columns are unknown, not zero |
+| `cmd_buttons` | uint64 | the keys the client sent, same bits as `buttons`, **same one-tick lag**. The only keys a FACEIT demo has. See below |
+| `cmd_forward`, `cmd_left` | float | movement the keys asked for, −1..1: W +, S −; A +, D − |
+| `cmd_mouse_dx`, `cmd_mouse_dy` | int | raw mouse counts in the command, before sensitivity |
 
 ### the loadout columns
 
@@ -136,6 +140,33 @@ be constant — the same reason `max_speed` was removed in 1.1.
 A counterstrafe is `move left` released and `move right` tapped (or the reverse)
 within a few ticks, with `speed` collapsing toward zero. Both bits plus `speed`
 plus `shots_fired` are on the same row.
+
+### buttons or cmd_buttons
+
+There are two records of the keys, and **FACEIT demos fill only one**:
+
+- `buttons` is the pawn's networked mask. Client-recorded demos have it;
+  FACEIT demos write 0 on every row (1.46M of 1.46M measured).
+- `cmd_buttons` is decoded from the user commands the server re-broadcasts
+  into every demo (`svc_UserCmds`, the biggest thing in the file - see
+  `demo-file.md`). FACEIT demos send each command as a delta against the
+  previous one; client-recorded demos send whole commands. The collector
+  decodes both (`collector/usercmd.go`).
+
+Where both exist (nukepug) they agree exactly on 98.9% of 616,714 alive rows
+at the same alignment, so `cmd_buttons` has `buttons`' one-tick lag too.
+Against demoparser2's decoding of the same messages on a FACEIT demo it agrees
+on 99.95% of alive rows. In Go, `PlayerTick.HeldButtons()` picks whichever the
+row has; use it rather than either column.
+
+`cmd_buttons` bit `0x800` is right mouse whatever it does with the weapon in
+hand: scope, knife stab, silencer, an underhand grenade. A grenade leaves the
+hand when the button is released, so on the throw's `shots.csv` tick nothing
+is held - look at the ticks before it.
+
+The user commands also carry sub-tick key timing (`subtick_moves`: each press
+and release with its fraction of a tick) that is not yet read. Its layout is
+noted in `usercmd.go`.
 
 ## shots.csv
 
@@ -438,6 +469,11 @@ Changes so far:
   but read its section before treating those rows like the observed ones.
 - **1.6** added `trajectories.csv` and a trailing `money` column on
   `ticks.csv.gz`. Additive.
+- **1.7** added six trailing user-command columns on `ticks.csv.gz`
+  (`cmd_valid` … `cmd_mouse_dy`): the keys and mouse each client sent, which
+  FACEIT demos carry nowhere else. Additive; a 1.6 folder reads back with
+  `cmd_valid` 0. Parsing takes about 10% longer and `ticks.csv.gz` is about
+  5% larger.
 
 Known removal: `max_speed` existed in early drafts and was removed. It was
 constant 260 for every weapon — CS2 does not network a weapon-adjusted speed cap

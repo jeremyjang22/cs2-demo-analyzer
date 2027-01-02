@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { loadPayload } from "../payload";
-import { radarAt, roundTime, step, videoTime } from "../pov";
+import { keysAt, keysOf, loadKeys, radarAt, roundTime, step, videoTime, type KeyName, type KeysFile } from "../pov";
 import { makeProjector, radarImage } from "../radar";
 import { clock, type Row } from "../rounds";
 import type { Payload } from "../types";
@@ -33,11 +33,13 @@ interface Overlay {
   enemies: boolean;
   follow: boolean;
   large: boolean;
+  keys: boolean;
 }
 const OVERLAY_KEY = "cs2.rounds.overlay";
 function readOverlay(): Overlay {
   // Off by default: CS2's own radar is in the footage, and it shows what they saw.
-  const base = { radar: false, enemies: true, follow: true, large: false };
+  // The keys are on: nothing in the footage shows them.
+  const base = { radar: false, enemies: true, follow: true, large: false, keys: true };
   try {
     return { ...base, ...JSON.parse(localStorage.getItem(OVERLAY_KEY) ?? "{}") };
   } catch {
@@ -143,16 +145,35 @@ export default function PovPlayer({ rows, labels, self, request, describe }: Pro
 
   const images = useRadarImages(payload);
 
+  // The game's keys, loaded when a round of it plays: the file is as large
+  // as its rounds.json, and only the POV view needs it.
+  const [keysFile, setKeysFile] = useState<{ demo: string; file: KeysFile | null } | null>(null);
+  useEffect(() => {
+    if (!row || !overlay.keys || keysFile?.demo === row.demo) return;
+    let live = true;
+    const demo = row.demo;
+    loadKeys(demo).then((file) => { if (live) setKeysFile({ demo, file }); }, () => { if (live) setKeysFile({ demo, file: null }); });
+    return () => { live = false; };
+  }, [row?.demo, overlay.keys]); // eslint-disable-line react-hooks/exhaustive-deps
+  const keys = row && keysFile?.demo === row.demo && keysFile.file ? keysOf(keysFile.file, self, row.round) : null;
+  const [held, setHeld] = useState<{ down: Set<KeyName>; unknown: boolean }>({ down: new Set(), unknown: false });
+
   // One loop draws the radar and keeps the clock: on the video's own time, so
   // pausing, seeking and frame steps all carry over.
   useEffect(() => {
     let raf = 0;
     let shown = -1;
+    let heldSig = "";
     const tick = () => {
       const v = video.current, cv = canvas.current;
       if (v && row?.clip) {
         const sec = roundTime(row.clip, v.currentTime);
         if (Math.abs(sec - shown) >= 0.1) { shown = sec; setPos(sec); }
+        if (keys && overlay.keys) {
+          const h = keysAt(keys, sec);
+          const sig = [...h.down].join() + (h.unknown ? "?" : "");
+          if (sig !== heldSig) { heldSig = sig; setHeld(h); } // a render only when a key changes
+        }
         if (cv && overlay.radar && payload && payload.map === row.map) {
           drawRadar(cv, payload, images, row.round, sec, self, overlay);
         }
@@ -161,7 +182,7 @@ export default function PovPlayer({ rows, labels, self, request, describe }: Pro
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [row, overlay, payload, images, self]);
+  }, [row, overlay, payload, images, self, keys]);
 
   const two = (payload?.sections.length ?? 1) > 1;
   const toggle = (k: keyof Overlay) => setOverlay((o) => ({ ...o, [k]: !o[k] }));
@@ -172,6 +193,7 @@ export default function PovPlayer({ rows, labels, self, request, describe }: Pro
         <div className="pov-stage">
           <video ref={video} controls preload="metadata" onEnded={onEnded} />
           <canvas ref={canvas} className={`pov-radar${overlay.large ? " large" : ""}${two ? " two" : ""}`} hidden={!overlay.radar || !row} />
+          {row && overlay.keys && keys && <KeysOverlay down={held.down} unknown={held.unknown} source={keys.source} />}
           {!row && <div className="pov-empty muted">Pick a round from the playlist, or play them all.</div>}
         </div>
         <div className="pov-ctl">
@@ -197,6 +219,16 @@ export default function PovPlayer({ rows, labels, self, request, describe }: Pro
                 onClick={() => toggle(k)}>{label}</button>
             ))}
           </div>
+        </div>
+        <div className="pov-ctl">
+          <span className="muted lbl">Keys</span>
+          <div className="seg">
+            <button type="button" aria-pressed={overlay.keys} onClick={() => toggle("keys")}
+              title="the keys they held, from the demo: recorded where it has them, else inferred from movement">Show</button>
+          </div>
+          {row && overlay.keys && keysFile?.demo === row.demo && !keys && (
+            <span className="muted">no keys for this round: the game was exported before keys were</span>
+          )}
         </div>
         <p className="rounds-note">{row ? describe(row) : <span className="muted">{rows.length} recorded rounds the filters leave.</span>}</p>
       </section>
@@ -231,6 +263,28 @@ export default function PovPlayer({ rows, labels, self, request, describe }: Pro
           </ul>
         </section>
       </aside>
+    </div>
+  );
+}
+
+/**
+ * The keys held, laid out as on a keyboard and mouse. Recorded and inferred
+ * keys are labelled, and inferred ones drawn dashed: an inference must never
+ * look like a measurement.
+ */
+function KeysOverlay({ down, unknown, source }: { down: Set<KeyName>; unknown: boolean; source: "recorded" | "inferred" }) {
+  const k = (n: KeyName, label: string, wide = "") => {
+    const move = n === "w" || n === "a" || n === "s" || n === "d";
+    const cls = `k${wide}${down.has(n) ? " on" : ""}${move && unknown ? " unknown" : ""}`;
+    return <span className={cls}>{move && unknown ? "?" : label}</span>;
+  };
+  return (
+    <div className={`pov-keyboard ${source}`} aria-label={`keys held (${source})`}>
+      <div className="row">{k("w", "W")}</div>
+      <div className="row">{k("a", "A")}{k("s", "S")}{k("d", "D")}</div>
+      <div className="row">{k("walk", "Shift", " wide")}{k("crouch", "Ctrl", " wide")}{k("jump", "Space", " wide")}</div>
+      <div className="row mouse">{k("left", "LMB", " wide")}{k("right", "RMB", " wide")}</div>
+      <div className="src">{source === "recorded" ? "keys recorded" : "keys inferred from movement"}</div>
     </div>
   );
 }

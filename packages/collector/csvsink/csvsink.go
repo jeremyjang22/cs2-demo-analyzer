@@ -46,7 +46,11 @@ import (
 // rows are reconstructed from per-player state rather than observed. See
 // collector.KitEvent before trusting them the way you trust kills.csv.
 // 1.6 added trajectories.csv and a trailing money column on ticks.csv.gz.
-const schemaVersion = "1.6"
+// 1.7 added six trailing user-command columns on ticks.csv.gz (cmd_valid,
+// cmd_buttons, cmd_forward, cmd_left, cmd_mouse_dx, cmd_mouse_dy): the keys
+// and mouse each client sent, which FACEIT demos carry nowhere else. Purely
+// additive; a 1.6 folder reads back with CmdValid false.
+const schemaVersion = "1.7"
 
 // Meta is the run-level information the manifest records.
 type Meta struct {
